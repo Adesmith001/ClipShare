@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import 'social_video.dart';
+import 'diagnostics.dart';
 import 'library.dart';
 import 'library_help.dart';
 import 'release_notes.dart';
@@ -209,6 +210,41 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   bool _searching = false;
   final _selected = <String>{};
   String? _lastError;
+  Future<DiagnosticJournal?>? _journalFuture;
+
+  Future<DiagnosticJournal?> _journal() => _journalFuture ??= () async {
+    try {
+      final path = await _channel.invokeMethod<String>('diagnosticsDirectory');
+      return path == null ? null : DiagnosticJournal(Directory(path));
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }();
+
+  Future<void> _persistDiagnostic(
+    String code, {
+    Uri? url,
+    String stage = 'library',
+    int? status,
+  }) async {
+    try {
+      final journal = await _journal();
+      await journal?.record(
+        DiagnosticEvent(
+          provider: diagnosticProvider(url),
+          stage: stage,
+          code: code,
+          at: DateTime.now(),
+          status: status,
+        ),
+      );
+    } on FileSystemException {
+      /* A storage failure must not hide the original error. */
+    }
+  }
+
   int _refreshVersion = 0;
   String? _filter;
   final _thumbnails = <String, Future<Uint8List?>>{};
@@ -308,6 +344,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       return;
     }
     if (!isDirectVideo(url) && !isDirectImage(url)) {
+      await _persistDiagnostic('unsupported', url: url, stage: 'recognition');
+      if (!mounted) return;
       _showMessage('Paste a supported post link or a direct media link.');
       return;
     }
@@ -320,7 +358,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       if (added == false) _showMessage('This item is already in Downloads.');
       await _refreshSharedLinks();
     } on PlatformException catch (error) {
-      _recordError(error.code);
+      await _recordError(error.code, url: url, stage: 'enqueue');
     } finally {
       if (mounted) {
         setState(() {
@@ -407,7 +445,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           }
         } on PlatformException catch (error) {
           failed++;
-          _recordError(error.code, quiet: true);
+          await _recordError(
+            error.code,
+            quiet: true,
+            url: url,
+            stage: 'enqueue',
+          );
         }
         if (!mounted) return false;
       }
@@ -434,30 +477,91 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       if (refresh) await _refreshSharedLinks();
       return failed == 0 && queued > 0;
+    } on ResolutionFailure catch (error) {
+      final provider = diagnosticProvider(url);
+      final message = switch (error.code) {
+        'no_combined_stream' =>
+          'No combined audio/video MP4 is available for this video.',
+        'unsafe_stream' =>
+          'The available MP4 streams did not pass the media URL checks.',
+        'provider_http' =>
+          'The provider returned HTTP ${error.status}. Try again later.',
+        'rate_limited' =>
+          'The provider is rate limiting requests. Wait and retry later.',
+        'provider_empty' =>
+          'The provider did not return supported media for this post.',
+        'provider_response' => 'The provider returned an unreadable response.',
+        _ => 'The provider could not resolve this media.',
+      };
+      await _recordError(
+        error.code,
+        quiet: quiet,
+        url: url,
+        stage: error.stage,
+        status: error.status,
+        message: '$provider / ${error.stage}: $message',
+      );
     } on TikTokResolverUnavailable {
-      _recordError('tiktok_unavailable', quiet: quiet);
+      await _recordError(
+        'tiktok_unavailable',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on InstagramSignInRequired {
       if (mounted) {
-        _recordError(
+        await _recordError(
           'sign_in_required',
           quiet: quiet,
+          url: url,
+          stage: 'resolution',
           message: defaultTargetPlatform == TargetPlatform.iOS
               ? 'Instagram requires sign-in. Share the post to ClipShare and continue with Instagram in the share sheet.'
               : 'Instagram requires sign-in. This post is unavailable to the public-link resolver on Android.',
         );
       }
     } on FormatException {
-      _recordError('unsupported', quiet: quiet);
+      await _recordError(
+        'unsupported',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on PlatformException catch (error) {
-      _recordError(error.code, quiet: quiet);
+      await _recordError(
+        error.code,
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on TimeoutException {
-      _recordError('timeout', quiet: quiet);
+      await _recordError(
+        'timeout',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on SocketException {
-      _recordError('network', quiet: quiet);
+      await _recordError(
+        'network',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on HttpException {
-      _recordError('unavailable', quiet: quiet);
+      await _recordError(
+        'unavailable',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } on Exception {
-      _recordError('network', quiet: quiet);
+      await _recordError(
+        'provider_response',
+        quiet: quiet,
+        url: url,
+        stage: 'resolution',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -471,9 +575,25 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     return false;
   }
 
-  void _recordError(String code, {bool quiet = false, String? message}) {
+  Future<void> _recordError(
+    String code, {
+    bool quiet = false,
+    String? message,
+    Uri? url,
+    String stage = 'library',
+    int? status,
+  }) async {
     _lastError = code;
-    if (mounted && !quiet) _showMessage(message ?? downloadErrorMessage(code));
+    await _persistDiagnostic(code, url: url, stage: stage, status: status);
+    if (mounted && !quiet) {
+      final provider = diagnosticProvider(url);
+      final detail = message ?? downloadErrorMessage(code);
+      _showMessage(
+        message == null && (provider == 'x' || provider == 'youtube')
+            ? '$provider / $stage: $detail'
+            : detail,
+      );
+    }
   }
 
   void _showMessage(String message) {
@@ -486,7 +606,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     try {
       await _channel.invokeMethod<Object?>('reconcile');
     } on PlatformException catch (error) {
-      _lastError = error.code;
+      await _recordError(error.code, quiet: true, stage: 'reconcile');
+    }
+    try {
+      await (await _journal())?.read();
+    } on FileSystemException {
+      /* Keep library usable. */
     }
     if (mounted) await _reload();
   }
@@ -517,6 +642,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final notes = _preferences.releaseNotes;
     if (notes == null || _releaseNotesOpen) return;
     _releaseNotesOpen = true;
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => ReleaseNotesScreen(notes: notes)),
     );
@@ -565,6 +691,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _reload() => _refreshSharedLinks();
   Future<void> _showSettings() async {
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
@@ -608,7 +735,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final snapshot = [
       for (final entry in _sharedLinks) Map<Object?, Object?>.from(entry),
     ];
-    if (_lastError != null) info['lastError'] = _lastError;
+    try {
+      final journal = await _journal();
+      if (journal != null) {
+        info['diagnostics'] = (await journal.read())
+            .map((event) => event.toJson())
+            .toList();
+      }
+    } on FileSystemException {
+      /* Report remains usable. */
+    }
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => LibraryHelp(info: info, entries: snapshot),
@@ -715,14 +852,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         } on PlatformException catch (error) {
           failed++;
           failureCode = error.code;
-          _recordError(error.code, quiet: true);
+          await _recordError(error.code, quiet: true);
         }
         if (!mounted) return;
       }
     } on PlatformException catch (error) {
       failed = snapshot.length;
       failureCode = error.code;
-      _recordError(error.code, quiet: true);
+      await _recordError(error.code, quiet: true);
     } finally {
       if (mounted) {
         await _refreshSharedLinks(force: true);
@@ -771,6 +908,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       _showMessage('This image is unavailable.');
       return;
     }
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Scaffold(
@@ -794,6 +932,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               )
               .toList()
             ..sort((a, b) => _position(a).compareTo(_position(b)));
+      if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => _CarouselViewer(
@@ -1635,3 +1774,4 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 }
+
