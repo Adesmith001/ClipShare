@@ -3,6 +3,13 @@ import 'package:material_ui/material_ui.dart';
 typedef ReleaseNotes = ({String version, Map<String, String> features});
 
 const releases = <String, ReleaseNotes>{
+  '15': (
+    version: '0.2.6',
+    features: {
+      'Improved X and YouTube resolution': 'Try more supported public-video response formats and combined MP4 streams. Provider restrictions may still prevent downloads.',
+      'Download diagnostics': 'Help and feedback retains privacy-filtered device errors and recovery events for 30 days.',
+    },
+  ),
   '14': (
     version: '0.2.5',
     features: {
