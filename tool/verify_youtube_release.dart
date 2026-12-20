@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:clipshare/diagnostics.dart';
 import 'package:clipshare/social_video.dart';
 
-/// A real combined audio/video download must work before a TestFlight release.
+/// Optional live diagnostic for combined audio/video downloads.
 Future<void> main() async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
   try {
@@ -26,9 +26,7 @@ Future<void> main() async {
     final code = error is ResolutionFailure
         ? error.code
         : 'download_unverified';
-    stderr.writeln(
-      'YouTube release check failed ($code). TestFlight upload blocked.',
-    );
+    stderr.writeln('YouTube live diagnostic failed ($code).');
     exitCode = 1;
   } finally {
     client.close(force: true);

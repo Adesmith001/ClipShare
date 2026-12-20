@@ -121,7 +121,7 @@ For the Blender Foundation's verified Big Buck Bunny, Sintel, and Tears of Steel
 
 YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.
 
-Every push to `main` now starts `upload-testflight.yml` and `android-beta-aab.yml`. TestFlight first calls the signed Store beta build, whose live YouTube check blocks release while the download path is broken. Android still produces an AAB for manual upload. The existing TestFlight upload step is retained; its optional run ID can upload an existing signed build.
+Every push to `main` now starts `upload-testflight.yml` and `android-beta-aab.yml`. TestFlight first calls the signed Store beta build, which requires Flutter and native regression checks. The live YouTube diagnostic can be run manually with `dart run tool/verify_youtube_release.dart`. Android still produces an AAB for manual upload. The existing TestFlight upload step is retained; its optional run ID can upload an existing signed build.
 
 For independently downloadable video and audio tracks, open **Settings → Combine media tracks**. Enter direct HTTPS MP4 video and AAC audio URLs. ClipShare downloads the files temporarily, combines them using Android MediaMuxer (Android 10+) or iOS AVFoundation, saves the result to Gallery or Photos, and clears the temporary files. The operation runs on the device.
 

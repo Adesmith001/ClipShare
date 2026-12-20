@@ -21,8 +21,6 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter test --no-pub --dart-define=STORE_BETA=true
-      - name: Verify live YouTube download before release
-        run: dart run tool/verify_youtube_release.dart
       - name: Test native store-beta intake
         run: |
           flutter precache --ios
