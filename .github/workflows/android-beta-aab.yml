@@ -1,0 +1,48 @@
+name: Android Beta AAB
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Flutter and Java
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Verify Beta
+        run: |
+          flutter pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --no-pub
+          flutter test --no-pub --dart-define=STORE_BETA=true
+      - name: Build signed AAB for internal testing
+        env:
+          BETA_KEYSTORE_BASE64: ${{ secrets.BETA_KEYSTORE_BASE64 }}
+          CLIPSHARE_STORE_PASSWORD: ${{ secrets.BETA_STORE_PASSWORD }}
+          CLIPSHARE_KEY_ALIAS: ${{ secrets.BETA_KEY_ALIAS }}
+          CLIPSHARE_KEY_PASSWORD: ${{ secrets.BETA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${BETA_KEYSTORE_BASE64:?Configure existing Beta upload keystore}"
+          : "${CLIPSHARE_STORE_PASSWORD:?Configure Beta store password}"
+          : "${CLIPSHARE_KEY_ALIAS:?Configure Beta key alias}"
+          : "${CLIPSHARE_KEY_PASSWORD:?Configure Beta key password}"
+          export CLIPSHARE_STORE_FILE="$RUNNER_TEMP/clipshare-beta.jks"
+          trap 'rm -f "$CLIPSHARE_STORE_FILE"' EXIT
+          umask 077
+          printf '%s' "$BETA_KEYSTORE_BASE64" | base64 -d > "$CLIPSHARE_STORE_FILE"
+          flutter build appbundle --release --no-pub --dart-define=STORE_BETA=true
+          test -s build/app/outputs/bundle/release/app-release.aab
+          jarsigner -verify build/app/outputs/bundle/release/app-release.aab
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ClipShare-Beta-AAB
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
