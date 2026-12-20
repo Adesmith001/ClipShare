@@ -109,17 +109,12 @@ Update the store description/release notes to mention supported social links. Ve
 
 ## Release workflows
 
-
 Run **Store beta build** from `main` for a signed IPA, then run the existing **Upload IPA to TestFlight** workflow with that build’s run ID. Uploads remain manual workflow actions.
-
 
 Run **Android Beta AAB** from `main` to generate the signed `com.adesmith001.clipshare.beta` bundle. Download the `ClipShare-Beta-AAB` artifact and manually upload `app-release.aab` to the existing Play listing. This workflow never publishes to Play.
 
-
 Signing secrets must exist in ClipShare’s Actions settings. Android requires `BETA_KEYSTORE_BASE64`, `BETA_STORE_PASSWORD`, `BETA_KEY_ALIAS`, and `BETA_KEY_PASSWORD`, using the existing upload key. iOS requires `STORE_BETA_CERTIFICATE_BASE64`, `STORE_BETA_CERTIFICATE_PASSWORD`, `STORE_BETA_RUNNER_PROFILE_BASE64`, `STORE_BETA_EXTENSION_PROFILE_BASE64`, plus `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY`. Preserve `APPLE_TEAM_ID` and point `IOS_UPDATE_FEED` at `main`. Signing and TestFlight settings have been migrated to this repository. GitHub does not expose stored secret values; the TestFlight settings were transferred encrypted for the canonical repository.
 
-
 Public X metadata can fall back to FxTwitter when the embed endpoint fails. Only the post ID is sent, with no account/session data. Media downloads remain restricted to Twitter’s CDN. Public Threads posts support photos, videos, and carousels, including native share intake on both platforms.
-
 
 YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.
