@@ -7,6 +7,13 @@ import java.io.File
 /** Runs on a device without third-party test dependencies or network access. */
 @Suppress("DEPRECATION")
 class AndroidDownloadsTest : AndroidTestCase() {
+    fun testThreadsShareIntake() {
+        assertTrue(AndroidDownloads.socialLink(Uri.parse("https://threads.com/@name/post/AbC123")))
+        assertTrue(AndroidDownloads.socialLink(Uri.parse("https://threads.net/t/AbC123")))
+        assertFalse(AndroidDownloads.socialLink(Uri.parse("https://threads.com.evil.test/@name/post/AbC123")))
+
+    }
+
     fun testDiagnosticFailureAndRecoveryAreRecordedOnce() {
         val id = Long.MAX_VALUE - 9010
         var state = "downloading"

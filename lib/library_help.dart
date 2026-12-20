@@ -126,9 +126,9 @@ class LibraryHelp extends StatelessWidget {
         _section(
           context,
           'Supported links',
-          'Public Pinterest Pins and pin.it links, X posts, Instagram photos/Reels/carousels, YouTube videos/Shorts with a combined audio/video MP4, and public TikTok video links (including vm.tiktok.com and vt.tiktok.com shares). '
+          'Public Pinterest Pins and pin.it links, X posts, Instagram photos/Reels/carousels, public Threads photos/videos/carousels, YouTube videos/Shorts with a combined audio/video MP4, and public TikTok video links (including vm.tiktok.com and vt.tiktok.com shares). '
               'Direct HTTPS MP4, JPEG, PNG, and WebP links are supported. TikTok photo slideshows, playlists, and live streams without a downloadable MP4 are not supported. '
-              'Provider restrictions can change; private, deleted, restricted, or sign-in-only posts may be unavailable.',
+              'If X’s embed service fails, ClipShare sends the public post ID to FxTwitter to obtain media metadata. Account and session data are never sent. Provider restrictions can change; private, deleted, restricted, or sign-in-only posts may be unavailable.',
         ),
         _section(
           context,

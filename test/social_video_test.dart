@@ -1,4 +1,5 @@
 import 'package:clipshare/social_video.dart';
+import 'package:clipshare/library.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -116,6 +117,59 @@ void main() {
       isSocialVideo(Uri.parse('https://www.pinterest.com/search/')),
       isFalse,
     );
+  });
+
+  test('Threads posts have their own platform folder', () {
+    expect(
+      mediaPlatform({'url': 'https://threads.net/@name/post/AbC123'}),
+      'Threads',
+    );
+  });
+
+  test('recognizes Threads post links and rejects unrelated paths', () {
+    for (final url in [
+      'https://www.threads.com/@name/post/AbC123',
+      'https://threads.net/@name/post/AbC123',
+      'https://www.threads.com/t/AbC123',
+    ]) {
+      expect(isSocialVideo(Uri.parse(url)), isTrue, reason: url);
+    }
+    expect(
+      isSocialVideo(Uri.parse('https://threads.com.example/@name/post/AbC123')),
+      isFalse,
+    );
+    expect(isSocialVideo(Uri.parse('https://www.threads.com/@name')), isFalse);
+  });
+
+  test('resolves the matching Threads post media in carousel order', () {
+    const html = '''
+      <script type="application/json">
+        {"posts":[
+          {"code":"suggested","media_type":2,"video_versions":[
+            {"url":"https://scontent.cdninstagram.com/wrong.mp4"}
+          ]},
+          {"code":"AbC123","media_type":8,"caption":{"text":"A thread"},
+           "carousel_media":[
+            {"media_type":1,"image_versions2":{"candidates":[
+              {"url":"https://scontent.cdninstagram.com/first.jpg","width":600,"height":800}
+            ]}},
+            {"media_type":2,"video_versions":[
+              {"url":"https://scontent.cdninstagram.com/second.mp4"}
+            ]},
+            {"media_type":1,"image_versions2":{"candidates":[
+              {"url":"https://scontent.cdninstagram.com/third.webp"}
+            ]}}
+          ]}
+        ]}
+      </script>
+    ''';
+    final items = threadsMedia(html, 'AbC123');
+    expect(items.map((item) => item.url.path), [
+      '/first.jpg',
+      '/second.mp4',
+      '/third.webp',
+    ]);
+    expect(items.map((item) => item.position), ['1/3', '2/3', '3/3']);
   });
 
   test('selects the largest HTTPS MP4 from the Pinterest CDN', () {

@@ -145,6 +145,10 @@ enum SharedLinks {
       else { return nil }
       return valid(path[index]) ? URL(string: "https://www.instagram.com/p/\(path[index])/") : nil
     }
+    if ["threads.com", "www.threads.com", "threads.net", "www.threads.net"].contains(host),
+       url.path.range(of: "^/(?:@[^/]+/post|t)/[A-Za-z0-9_-]+/?$", options: .regularExpression) != nil {
+      return URL(string: "https://www.threads.com/\(path.joined(separator: "/"))")
+    }
     if ["twitter.com", "www.twitter.com", "mobile.twitter.com", "x.com", "www.x.com", "mobile.x.com"].contains(host),
        let match = url.path.range(of: "^/(?:i/web|[^/]+)/status/[0-9]+(?:/|$)", options: .regularExpression) {
       let components = url.path[match].split(separator: "/")

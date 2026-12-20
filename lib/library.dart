@@ -12,6 +12,7 @@ String mediaSource(DownloadEntry entry) {
     'pinterest.com' || 'pin.it' => 'Pinterest',
     'twitter.com' || 'x.com' => 'X',
     'instagram.com' => 'Instagram',
+    'threads.com' || 'threads.net' => 'Threads',
     'tiktok.com' || 'vm.tiktok.com' || 'vt.tiktok.com' => 'TikTok',
     _ => host,
   };
@@ -29,6 +30,7 @@ String mediaPlatform(DownloadEntry entry) {
         'YouTube',
         'Pinterest',
         'TikTok',
+        'Threads',
       }.contains(source)
       ? source
       : 'Other';

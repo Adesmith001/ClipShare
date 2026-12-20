@@ -1269,7 +1269,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   );
   Widget _platformFolders(double width) {
     final platforms =
-        ['Instagram', 'X', 'YouTube', 'TikTok', 'Pinterest', 'Other'].where(
+        [
+          'Instagram',
+          'X',
+          'YouTube',
+          'TikTok',
+          'Threads',
+          'Pinterest',
+          'Other',
+        ].where(
           (platform) =>
               _sharedLinks.any((entry) => mediaPlatform(entry) == platform),
         );

@@ -47,6 +47,8 @@ internal class AndroidDownloads(
                 host == "pin.it" -> url.pathSegments.size == 1
                 host in setOf("instagram.com", "www.instagram.com", "m.instagram.com") ->
                     Regex("^/(?:p|reels?|tv)/[\\w-]+/?$").matches(path)
+                host in setOf("threads.com", "www.threads.com", "threads.net", "www.threads.net") ->
+                    Regex("^/(?:@[^/]+/post|t)/[\\w-]+/?$").matches(path)
                 host == "youtu.be" || host in setOf("youtube.com", "www.youtube.com", "m.youtube.com") -> {
                     val parts = url.pathSegments
                     val id = when {
@@ -113,6 +115,7 @@ internal class AndroidDownloads(
                     host == "pin.it" -> "pin.it:${url.pathSegments.single()}"
                     host == "pinterest.com" || host.endsWith(".pinterest.com") ->
                         "pinterest:${Regex("(?:[\\w-]+--)?([0-9]+)/?$").find(path)!!.groupValues[1]}"
+                    host in setOf("threads.com", "www.threads.com", "threads.net", "www.threads.net") -> "threads:${url.pathSegments.last()}"
                     host.contains("instagram.com") -> "instagram:${url.pathSegments.last()}"
                     host.contains("youtube.com") || host == "youtu.be" ->
                         "youtube:${if (path == "/watch") url.getQueryParameter("v") else url.pathSegments.last()}"
@@ -136,6 +139,7 @@ internal class AndroidDownloads(
         val provider = when {
             domain("youtube.com") || host == "youtu.be" -> "youtube"
             domain("x.com") || domain("twitter.com") -> "x"
+            domain("threads.com") || domain("threads.net") -> "threads"
             domain("instagram.com") -> "instagram"
             domain("tiktok.com") -> "tiktok"
             domain("pinterest.com") || host == "pin.it" -> "pinterest"

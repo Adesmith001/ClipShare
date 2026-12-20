@@ -25,6 +25,8 @@ final class RunnerTests: XCTestCase {
   func testAllDistributionVariantsAcceptSocialAndDirectMedia() throws {
     for text in [
       "https://x.com/person/status/123",
+      "https://threads.com/@name/post/AbC123",
+      "https://threads.net/t/AbC123",
       "https://www.instagram.com/reel/test/",
       "https://pin.it/abc",
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ",

@@ -1,6 +1,8 @@
+> Canonical repository: [Adesmith001/ClipShare](https://github.com/Adesmith001/ClipShare), branch `main`, for Android and iOS. `ClipShare-ios` is a legacy signing mirror; develop and release from ClipShare.
+
 # ClipShare
 
-ClipShare is a personal downloader for media shared from social apps. Version `0.2.2+11` includes automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
+ClipShare is a personal downloader for media shared from social apps. Version `0.2.7+16` includes automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
 
 ## Run the app
 
@@ -27,7 +29,7 @@ Use **Save to Gallery** on Android 10 or later. On iOS, open the item's export m
 
 ## Folders, search, and batch actions
 
-Downloads are grouped into **Instagram**, **X**, **YouTube**, **TikTok**, **Pinterest**, and **Other** folders automatically, using the original post link. Folders appear as soon as a source has an entry, show saved/total counts, and include existing downloads. Tap a folder to open its media; use the back arrow to return to all downloads. The home screen shows only platform folders; media lists and selection controls appear when you open a folder or search. Manual folder creation and moving are no longer needed. Older folder metadata and local files are preserved for compatibility.
+Downloads are grouped into **Instagram**, **X**, **YouTube**, **TikTok**, **Threads**, **Pinterest**, and **Other** folders automatically, using the original post link. Folders appear as soon as a source has an entry, show saved/total counts, and include existing downloads. Tap a folder to open its media; use the back arrow to return to all downloads. The home screen shows only platform folders; media lists and selection controls appear when you open a folder or search. Manual folder creation and moving are no longer needed. Older folder metadata and local files are preserved for compatibility.
 
 Tap the **search icon at the top right** to open search. Search matches titles, sources, and URL paths; URL tokens are excluded. Search combines with the current platform and Photos/Videos filter. Close search to clear its query. Tap **Select downloads**, or long-press an item, to select entries. **Select all** and **Deselect all** apply to the current view. Selected entries remain selected when filters change; check the selected count. Batch actions can delete, retry/download, cancel, or export eligible media. Deletion requires confirmation and keeps exported copies.
 
@@ -71,7 +73,7 @@ flutter build appbundle --release
 
 ## Build and install on iPhone
 
-The **Beta checks and iOS build** workflow analyzes/formats/tests Flutter, builds Android and native test sources, compiles Runner and its embedded Share Extension, and runs the native iOS regression suite in a simulator. Signed exports depend on those checks. Run the signed build from a private GitHub repository so the IPA and its embedded device profiles are available only to users with repository access.
+The **Beta checks and iOS build** workflow analyzes/formats/tests Flutter, builds Android and native test sources, compiles Runner and its embedded Share Extension, and runs the native iOS regression suite in a simulator. Signed exports depend on those checks. Development IPA exports require a private repository because they embed device profiles. For this canonical public repository, use Store beta build and the existing TestFlight upload workflow.
 
 1. Register the iPhone with your Apple development team. Enable `group.com.adesmith001.clipshare` on the explicit App IDs `com.adesmith001.clipshare` and `com.adesmith001.clipshare.ShareExtension`.
 2. Create an Apple Development signing certificate and a development provisioning profile for each App ID. Include the iPhone and the App Group in both profiles.
@@ -104,3 +106,20 @@ Store builds now accept the same supported social links as personal builds. `STO
 Build Android with `flutter build appbundle --release --dart-define=STORE_BETA=true`. The signed bundle is `build/app/outputs/bundle/release/app-release.aab`. The private iOS repository's **Store beta build** workflow produces the signed IPA for TestFlight. Existing installed version 0.2.1 (10) needs an app update to receive this fix.
 
 Update the store description/release notes to mention supported social links. Version 0.2.2's privacy policy at `/privacy` discloses TikWM network requests and optional Instagram sign-in on iOS. Review the store Data safety/App Privacy answers against these practices when submitting the update.
+
+## Release workflows
+
+
+Run **Store beta build** from `main` for a signed IPA, then run the existing **Upload IPA to TestFlight** workflow with that build’s run ID. Uploads remain manual workflow actions.
+
+
+Run **Android Beta AAB** from `main` to generate the signed `com.adesmith001.clipshare.beta` bundle. Download the `ClipShare-Beta-AAB` artifact and manually upload `app-release.aab` to the existing Play listing. This workflow never publishes to Play.
+
+
+Signing secrets must exist in ClipShare’s Actions settings. Android requires `BETA_KEYSTORE_BASE64`, `BETA_STORE_PASSWORD`, `BETA_KEY_ALIAS`, and `BETA_KEY_PASSWORD`, using the existing upload key. iOS requires `STORE_BETA_CERTIFICATE_BASE64`, `STORE_BETA_CERTIFICATE_PASSWORD`, `STORE_BETA_RUNNER_PROFILE_BASE64`, `STORE_BETA_EXTENSION_PROFILE_BASE64`, plus `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_PRIVATE_KEY`. Preserve `APPLE_TEAM_ID` and point `IOS_UPDATE_FEED` at `main`. Signing and TestFlight settings have been migrated to this repository. GitHub does not expose stored secret values; the TestFlight settings were transferred encrypted for the canonical repository.
+
+
+Public X metadata can fall back to FxTwitter when the embed endpoint fails. Only the post ID is sent, with no account/session data. Media downloads remain restricted to Twitter’s CDN. Public Threads posts support photos, videos, and carousels, including native share intake on both platforms.
+
+
+YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.

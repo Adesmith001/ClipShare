@@ -3,6 +3,14 @@ import 'package:material_ui/material_ui.dart';
 typedef ReleaseNotes = ({String version, Map<String, String> features});
 
 const releases = <String, ReleaseNotes>{
+  '16': (
+    version: '0.2.7',
+    features: {
+      'Download from Threads':
+          'Save photos, videos, and carousels from public Threads posts.',
+      'More reliable X downloads': 'Public X posts can use an alternate metadata service when the embed service is unavailable.',
+    },
+  ),
   '15': (
     version: '0.2.6',
     features: {

@@ -52,6 +52,7 @@ final _pinPath = RegExp(r'^/pin/(?:[\w-]+--)?([0-9]+)/?$');
 final _postPath = RegExp(r'^/(?:i/web|[^/]+)/status/([0-9]+)(?:/|$)');
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 final _instagramPath = RegExp(r'^/(?:p|reels?|tv)/([\w-]+)/?$');
+final _threadsPostPath = RegExp(r'^/(?:@[^/]+/post|t)/([\w-]+)/?$');
 final _tiktokPath = RegExp(r'^/@[\w.-]+/video/([0-9]+)/?$');
 final _tiktokMobilePath = RegExp(r'^/v/([0-9]+)\.html/?$');
 final _jsonScript = RegExp(
@@ -66,6 +67,16 @@ String? _instagramCode(Uri url) =>
       'm.instagram.com',
     }.contains(url.host)
     ? _instagramPath.firstMatch(url.path)?.group(1)
+    : null;
+
+String? _threadsCode(Uri url) =>
+    const {
+      'threads.com',
+      'www.threads.com',
+      'threads.net',
+      'www.threads.net',
+    }.contains(url.host)
+    ? _threadsPostPath.firstMatch(url.path)?.group(1)
     : null;
 
 String? _youtubeId(Uri url) {
@@ -145,6 +156,7 @@ bool isSocialVideo(Uri? url) =>
         _xPostId(url) != null ||
         _youtubeId(url) != null ||
         _instagramCode(url) != null ||
+        _threadsCode(url) != null ||
         isTikTokLink(url));
 
 // Match pending/retry metadata before the native queue learns a short-link alias.
@@ -163,6 +175,8 @@ String mediaSourceKey(Uri? url) {
   if (pin != null) return 'pinterest:$pin';
   final instagram = _instagramCode(url);
   if (instagram != null) return 'instagram:$instagram';
+  final threads = _threadsCode(url);
+  if (threads != null) return 'threads:$threads';
   if (url.host == 'pin.it' && url.pathSegments.length == 1) {
     return 'pin.it:${url.pathSegments.single}';
   }
@@ -207,6 +221,31 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
         title: _title(_field(_field(post, 'caption'), 'text')),
       );
     }
+    final threadsCode = _threadsCode(url);
+    if (threadsCode != null) {
+      final source = Uri.https('www.threads.com', url.path);
+      final html = await _requestText(
+        client,
+        source,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+          'Accept':
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+      );
+      final items = html == null
+          ? <MediaItem>[]
+          : threadsMedia(html, threadsCode);
+      if (items.isEmpty) {
+        throw const FormatException('Threads media unavailable.');
+      }
+      final post = _threadsPagePost(html!, threadsCode);
+      return (
+        source: source,
+        items: items,
+        title: _title(_field(_field(post, 'caption'), 'text')),
+      );
+    }
     final postId = _xPostId(url);
     if (postId != null) {
       final endpoint = Uri.https('cdn.syndication.twimg.com', '/tweet-result', {
@@ -214,8 +253,32 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
         'lang': 'en',
         'token': '1',
       });
-      final post = await _requestJson(client, endpoint);
-      final items = xMedia(post);
+      Object? post;
+      try {
+        post = await _requestJson(client, endpoint);
+      } on ResolutionFailure catch (error) {
+        if (error.code != 'provider_http' ||
+            !const {403, 429, 500, 502, 503, 504}.contains(error.status)) {
+          rethrow;
+        }
+      }
+      var items = xMedia(post);
+      if (items.isEmpty) {
+        // Public post ID only: no cookies, account data or tracking parameters.
+        final response = await _requestJson(
+          client,
+          Uri.https('api.fxtwitter.com', '/status/$postId'),
+          headers: {
+            'Accept': 'application/json',
+            'User-Agent': 'ClipShare/0.2',
+          },
+        );
+        post = _field(response, 'tweet');
+        if (_field(post, 'id') != postId) {
+          throw const ResolutionFailure('resolution', 'provider_response');
+        }
+        items = xMirrorMedia(post);
+      }
       if (items.isEmpty) {
         throw const ResolutionFailure('resolution', 'provider_empty');
       }
@@ -470,6 +533,57 @@ Future<String?> _requestText(
 Uri? instagramMp4(String html, String code) =>
     _instagramVideo(_instagramPagePost(html, code));
 
+List<MediaItem> threadsMedia(String html, String code) =>
+    _threadsItems(_threadsPagePost(html, code));
+
+Object? _threadsPagePost(String html, String code) {
+  for (final script in _jsonScript.allMatches(html)) {
+    try {
+      final post = _threadsPost(jsonDecode(script.group(1)!), code, 0);
+      if (post != null) return post;
+    } on FormatException {
+      continue;
+    }
+  }
+  return null;
+}
+
+Object? _threadsPost(Object? value, String code, int depth) {
+  if (depth == 32) return null;
+  if (_field(value, 'code') == code &&
+      const {
+        'video_versions',
+        'image_versions2',
+        'carousel_media',
+      }.any((key) => _field(value, key) != null)) {
+    return value;
+  }
+  final children = switch (value) {
+    Map() => value.values,
+    List() => value,
+    _ => const <Object?>[],
+  };
+  for (final child in children) {
+    final match = _threadsPost(child, code, depth + 1);
+    if (match != null) return match;
+  }
+  return null;
+}
+
+List<MediaItem> _threadsItems(Object? post) {
+  final slides = _field(post, 'carousel_media');
+  if (slides is List && slides.isNotEmpty) {
+    return [
+      for (final (index, slide) in slides.indexed)
+        if ((_instagramVideo(slide) ?? _instagramPhoto(slide))
+            case final Uri url)
+          (url: url, slot: index, position: '${index + 1}/${slides.length}'),
+    ];
+  }
+  final media = _instagramVideo(post) ?? _instagramPhoto(post);
+  return media == null ? [] : _single(media);
+}
+
 List<MediaItem> instagramMedia(String html, String code) =>
     _instagramItems(_instagramPagePost(html, code));
 
@@ -533,6 +647,28 @@ Uri? _instagramVideo(Object? post) {
     return selected;
   }
   return null;
+}
+
+/// Keep mirror media on the same provider CDN and preserve carousel slots.
+List<MediaItem> xMirrorMedia(Object? post) {
+  final media = _field(_field(post, 'media'), 'all');
+  if (media is! List) return [];
+  return xMedia({
+    'mediaDetails': [
+      for (final item in media)
+        if (_field(item, 'type') == 'photo')
+          {'type': 'photo', 'media_url_https': _field(item, 'url')}
+        else if (const {'video', 'gif'}.contains(_field(item, 'type')))
+          {
+            'video_info': {
+              'variants': [
+                {'url': _field(item, 'url')},
+                if (_field(item, 'formats') case final List formats) ...formats,
+              ],
+            },
+          },
+    ],
+  });
 }
 
 Object? _xDetails(Object? post) {
