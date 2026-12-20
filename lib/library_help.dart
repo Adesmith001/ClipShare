@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'diagnostics.dart';
 
 String diagnosticReport(
   Map<Object?, Object?> info,
@@ -10,8 +11,20 @@ String diagnosticReport(
 ) {
   final states = <String, int>{};
   final errors = <String>{};
-  final lastError = info['lastError'];
-  if (lastError is String && RegExp(r'^[a-z_0-9]{1,48}$').hasMatch(lastError)) {
+  final rawEvents = info['diagnostics'];
+  final events = rawEvents is List
+      ? rawEvents
+            .map(DiagnosticEvent.parse)
+            .whereType<DiagnosticEvent>()
+            .toList()
+      : <DiagnosticEvent>[];
+  for (final event in events) {
+    if (event.code != 'quarantined' && event.code != 'recovered') {
+      errors.add(event.code);
+    }
+  }
+  final lastError = rawEvents == null ? info['lastError'] : null;
+  if (lastError is String && diagnosticCodes.contains(lastError)) {
     errors.add(lastError);
   }
   for (final entry in entries) {
@@ -27,7 +40,7 @@ String diagnosticReport(
       states.update(state, (n) => n + 1, ifAbsent: () => 1);
     }
     final code = entry['error'];
-    if (code is String && RegExp(r'^[a-z_0-9]{1,48}$').hasMatch(code)) {
+    if (rawEvents == null && diagnosticCodes.contains(code) && code is String) {
       errors.add(code);
     }
   }
@@ -39,7 +52,14 @@ String diagnosticReport(
     'Entries: ${entries.length}',
     for (final state in states.entries) '${state.key}: ${state.value}',
     'Error codes: ${errors.isEmpty ? 'none' : (errors.toList()..sort()).join(', ')}',
-    'Recovered records: ${info['recoveredEntries'] ?? 0}',
+    'Diagnostic history (30 days): ${rawEvents == null ? 'unavailable' : events.length}',
+    for (final event in events.where(
+      (e) => e.code != 'quarantined' && e.code != 'recovered',
+    ))
+      '${event.at.toUtc().toIso8601String()} ${event.description}',
+    'Quarantined records (30 days): ${events.where((e) => e.code == 'quarantined').length}',
+    'Recovered records (30 days): ${events.where((e) => e.code == 'recovered').length}',
+    'Quarantined records currently retained: ${info['quarantinedEntries'] ?? 0}',
     '',
     'What happened:',
     '',
@@ -70,11 +90,11 @@ class LibraryHelp extends StatelessWidget {
         Text(
           '${formatBytes(info['storageBytes'] as num? ?? 0)} of local media · ${info['os'] ?? defaultTargetPlatform.name}',
         ),
-        if ((info['recoveredEntries'] as num? ?? 0) > 0)
+        if ((info['quarantinedEntries'] as num? ?? 0) > 0)
           const Padding(
             padding: EdgeInsets.only(top: 12),
             child: Text(
-              'Some unreadable library records were recovered. Healthy downloads are still available.',
+              'Unreadable library records were quarantined, not restored. Healthy downloads are still available.',
             ),
           ),
         const SizedBox(height: 16),
@@ -182,3 +202,4 @@ class LibraryHelp extends StatelessWidget {
     ),
   );
 }
+
