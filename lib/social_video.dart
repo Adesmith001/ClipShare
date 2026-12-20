@@ -324,30 +324,70 @@ Future<ResolvedMedia> _resolveTikTok(HttpClient client, Uri url) async {
   throw const FormatException('No supported TikTok video.');
 }
 
+typedef YouTubeCandidate = ({Uri url, String container, int bitrate});
+
+/// Select only a provider-declared combined MP4 on the existing trusted CDN.
+YouTubeCandidate? selectYouTubeCandidate(
+  Iterable<YouTubeCandidate> candidates,
+) {
+  final valid = candidates.where((stream) {
+    final url = stream.url;
+    return stream.container == 'mp4' &&
+        isHttpsLink(url) &&
+        url.host.endsWith('.googlevideo.com') &&
+        url.path == '/videoplayback' &&
+        url.queryParametersAll['mime']?.length == 1 &&
+        url.queryParameters['mime'] == 'video/mp4';
+  });
+  if (valid.isEmpty) return null;
+  return valid.reduce((a, b) => a.bitrate >= b.bitrate ? a : b);
+}
+
+/// A successful manifest can contain only separate tracks. Try the library's
+/// ordinary alternate manifest client once, without retrying access failures.
+Future<YouTubeCandidate> resolveYouTubeCandidate(
+  Future<List<YouTubeCandidate>> Function() primary,
+  Future<List<YouTubeCandidate>> Function() alternate,
+) async {
+  var candidates = await primary();
+  var best = selectYouTubeCandidate(candidates);
+  if (best != null) return best;
+  if (candidates.any((stream) => stream.container == 'mp4')) {
+    throw const ResolutionFailure('stream_selection', 'unsafe_stream');
+  }
+  candidates = await alternate();
+  best = selectYouTubeCandidate(candidates);
+  if (best != null) return best;
+  throw ResolutionFailure(
+    'stream_selection',
+    candidates.any((stream) => stream.container == 'mp4')
+        ? 'unsafe_stream'
+        : 'no_combined_stream',
+  );
+}
+
 Future<ResolvedMedia> _resolveYouTube(String id) async {
   final youtube = YoutubeExplode();
   try {
-    final manifest = await youtube.videos.streams
-        .getManifest(id)
-        .timeout(const Duration(seconds: 25));
-    final muxed = manifest.muxed.where((stream) {
-      final url = stream.url;
-      return stream.container.name == 'mp4' &&
-          isHttpsLink(url) &&
-          url.host.endsWith('.googlevideo.com') &&
-          url.path == '/videoplayback' &&
-          url.queryParameters['mime'] == 'video/mp4';
-    });
-    if (muxed.isEmpty) {
-      throw ResolutionFailure(
-        'stream_selection',
-        manifest.muxed.any((s) => s.container.name == 'mp4')
-            ? 'unsafe_stream'
-            : 'no_combined_stream',
-      );
-    }
-    final best = muxed.reduce(
-      (a, b) => a.bitrate.bitsPerSecond >= b.bitrate.bitsPerSecond ? a : b,
+    List<YouTubeCandidate> candidates(StreamManifest manifest) => [
+      for (final stream in manifest.muxed)
+        (
+          url: stream.url,
+          container: stream.container.name,
+          bitrate: stream.bitrate.bitsPerSecond,
+        ),
+    ];
+    final best = await resolveYouTubeCandidate(
+      () async => candidates(
+        await youtube.videos.streams
+            .getManifest(id)
+            .timeout(const Duration(seconds: 25)),
+      ),
+      () async => candidates(
+        await youtube.videos.streams
+            .getManifest(id, ytClients: [YoutubeApiClient.tv])
+            .timeout(const Duration(seconds: 15)),
+      ),
     );
     String? title;
     try {
@@ -497,9 +537,10 @@ Uri? _instagramVideo(Object? post) {
 
 Object? _xDetails(Object? post) {
   final details = _field(post, 'mediaDetails');
-  if (details is List && details.isNotEmpty) return details;
+  bool playable(Object? item) => _xVideo(item) != null || _xPhoto(item) != null;
+  if (details is List && details.any(playable)) return details;
   final extended = _field(_field(post, 'extended_entities'), 'media');
-  if (extended is List && extended.isNotEmpty) return extended;
+  if (extended is List && extended.any(playable)) return extended;
   final video = _field(post, 'video');
   if (_field(video, 'variants') is List) {
     return [
