@@ -79,6 +79,7 @@ class MainActivity : FlutterActivity() {
         ).also { bridge ->
             bridge.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "diagnosticsDirectory" -> result.success(downloads.diagnosticsDirectory().absolutePath)
                     "list" -> {
                         try {
                             result.success(downloads.entries())
