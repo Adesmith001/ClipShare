@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import Runner
@@ -12,6 +13,19 @@ final class RunnerTests: XCTestCase {
     BackgroundDownloads.testTaskStarter = nil
     if let directory = SharedLinks.testDirectory { try FileManager.default.removeItem(at: directory) }
     SharedLinks.testDirectory = nil
+  }
+
+  func testCreatorVideoAndAudioAreCombined() async throws {
+    let bundle = Bundle(for: Self.self)
+    let video = try XCTUnwrap(bundle.url(forResource: "video", withExtension: "mp4"))
+    let audio = try XCTUnwrap(bundle.url(forResource: "audio", withExtension: "m4a"))
+    let output = SharedLinks.testDirectory!.appendingPathComponent("merged.mp4")
+    try await AppDelegate.mergeMedia(video: video, audio: audio, output: output)
+    let result = AVURLAsset(url: output)
+    let videoTracks = try await result.loadTracks(withMediaType: .video)
+    let audioTracks = try await result.loadTracks(withMediaType: .audio)
+    XCTAssertEqual(videoTracks.count, 1)
+    XCTAssertEqual(audioTracks.count, 1)
   }
 
   func testDistributionAppGroup() {

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C115A2E00000000000000051 /* Merge test video in Resources */ = {isa = PBXBuildFile; fileRef = C115A2E00000000000000053; };
+		C115A2E00000000000000052 /* Merge test audio in Resources */ = {isa = PBXBuildFile; fileRef = C115A2E00000000000000054; };
 		C115A2E00000000000000041 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C115A2E00000000000000040; };
 		C115A2E00000000000000031 /* InstagramResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C115A2E00000000000000030; };
 		C115A2E00000000000000032 /* InstagramResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C115A2E00000000000000030; };
@@ -67,6 +69,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C115A2E00000000000000053 /* video.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; name = video.mp4; path = ../test/fixtures/media_merge/video.mp4; sourceTree = SOURCE_ROOT; };
+		C115A2E00000000000000054 /* audio.m4a */ = {isa = PBXFileReference; lastKnownFileType = file; name = audio.m4a; path = ../test/fixtures/media_merge/audio.m4a; sourceTree = SOURCE_ROOT; };
 		C115A2E00000000000000040 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		C115A2E00000000000000030 /* InstagramResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstagramResolver.swift; sourceTree = "<group>"; };
 		C115A2E00000000000000022 /* BackgroundDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundDownloads.swift; sourceTree = "<group>"; };
@@ -116,6 +120,8 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				C115A2E00000000000000053 /* video.mp4 */,
+				C115A2E00000000000000054 /* audio.m4a */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -278,6 +284,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C115A2E00000000000000051 /* Merge test video in Resources */,
+				C115A2E00000000000000052 /* Merge test audio in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

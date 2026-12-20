@@ -380,11 +380,14 @@ void main() {
         ['1', '2'],
       );
       expect(lists, 2);
+      expect(find.textContaining('1 completed · 1 failed'), findsNothing);
       expect(
-        find.textContaining('1 completed · 1 failed · 0 skipped'),
+        find.descendant(
+          of: find.byKey(const Key('saveToast')),
+          matching: find.text('Try again'),
+        ),
         findsOneWidget,
       );
-      expect(find.textContaining('Free some device storage'), findsOneWidget);
     },
   );
 

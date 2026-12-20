@@ -45,6 +45,16 @@ void main() {
     await tester.tap(find.text('Save to Photos'));
     await tester.pumpAndSettle();
     expect(exported, 'photo');
+    final toast = find.byKey(const Key('saveToast'));
+    expect(
+      find.descendant(of: toast, matching: find.text('Saved')),
+      findsOneWidget,
+    );
+    expect(tester.getTopRight(toast).dx, greaterThan(400));
+    expect(tester.getTopRight(toast).dy, lessThan(100));
+    expect(find.textContaining('1 completed'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(toast, findsNothing);
   });
 
   testWidgets('submits a pasted URL and refreshes the queue', (tester) async {

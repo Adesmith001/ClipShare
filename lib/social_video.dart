@@ -429,7 +429,73 @@ Future<YouTubeCandidate> resolveYouTubeCandidate(
   );
 }
 
+// These exact YouTube uploads have corresponding copies on the original
+// publisher's download-enabled PeerTube instance. Do not infer a match from
+// titles or search hits: those can refer to different videos.
+const _blenderYouTubeCopies = {
+  'YE7VzlLtp-4': 'bf1f3fb5-b119-4f9f-9930-8e20e892b898',
+  'aqz-KE-bpKQ': '6402b77c-b61f-4a06-96ca-c8420a2becf4',
+  'eRsGyueVLvQ': '0eb052d0-fd51-43e6-aa33-ecdbf77a5d40',
+  'R6MlUcmOul8': '8533ea43-4271-4a57-9694-e9d0b35e1aa1',
+};
+
+Uri? blenderDownload(Object? metadata, String uuid) {
+  if (_field(metadata, 'uuid') != uuid ||
+      _field(metadata, 'downloadEnabled') != true ||
+      _field(_field(metadata, 'account'), 'name') != 'blender') {
+    return null;
+  }
+  final files = _field(metadata, 'files');
+  if (files is! List) return null;
+  Uri? best;
+  var bestHeight = 0;
+  for (final file in files) {
+    final height = _field(_field(file, 'resolution'), 'id');
+    final value = _field(file, 'fileDownloadUrl');
+    final url = value is String ? Uri.tryParse(value) : null;
+    if (height is! int ||
+        height < 240 ||
+        height > 720 ||
+        !isDirectVideo(url) ||
+        url!.authority != 'video.blender.org' ||
+        url.path != '/download/web-videos/$uuid-$height.mp4' ||
+        url.hasQuery ||
+        url.hasFragment) {
+      continue;
+    }
+    if (height > bestHeight) {
+      best = url;
+      bestHeight = height;
+    }
+  }
+  return best;
+}
+
+Future<ResolvedMedia> _resolveBlenderCopy(String id, String uuid) async {
+  final client = HttpClient()..connectionTimeout = _timeout;
+  try {
+    final metadata = await _requestJson(
+      client,
+      Uri.https('video.blender.org', '/api/v1/videos/$uuid'),
+      headers: {'Accept': 'application/json', 'User-Agent': 'ClipShare/0.2'},
+    );
+    final media = blenderDownload(metadata, uuid);
+    if (media == null) {
+      throw const ResolutionFailure('resolution', 'unavailable');
+    }
+    return (
+      source: Uri.https('www.youtube.com', '/watch', {'v': id}),
+      items: _single(media),
+      title: _title(_field(metadata, 'name')),
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
+
 Future<ResolvedMedia> _resolveYouTube(String id) async {
+  final blenderCopy = _blenderYouTubeCopies[id];
+  if (blenderCopy != null) return _resolveBlenderCopy(id, blenderCopy);
   final youtube = YoutubeExplode();
   try {
     List<YouTubeCandidate> candidates(StreamManifest manifest) => [

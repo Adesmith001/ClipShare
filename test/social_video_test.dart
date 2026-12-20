@@ -3,6 +3,43 @@ import 'package:clipshare/library.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('selects only publisher-authorized downloads from a verified copy', () {
+    const uuid = 'bf1f3fb5-b119-4f9f-9930-8e20e892b898';
+    final metadata = <String, Object>{
+      'uuid': uuid,
+      'downloadEnabled': true,
+      'account': {'name': 'blender'},
+      'files': [
+        for (final height in [360, 720, 1080])
+          {
+            'resolution': {'id': height},
+            'fileDownloadUrl':
+                'https://video.blender.org/download/web-videos/$uuid-$height.mp4',
+          },
+        {
+          'resolution': {'id': 720},
+          'fileDownloadUrl':
+              'https://evil.example/download/web-videos/$uuid-720.mp4',
+        },
+      ],
+    };
+    expect(
+      blenderDownload(metadata, uuid)?.path,
+      '/download/web-videos/$uuid-720.mp4',
+    );
+    expect(
+      blenderDownload({...metadata, 'downloadEnabled': false}, uuid),
+      isNull,
+    );
+    expect(blenderDownload({...metadata, 'uuid': 'different'}, uuid), isNull);
+    expect(
+      blenderDownload({
+        ...metadata,
+        'account': {'name': 'other'},
+      }, uuid),
+      isNull,
+    );
+  });
   test(
     'extracts a supported URL from shared text and ignores unsupported links',
     () {

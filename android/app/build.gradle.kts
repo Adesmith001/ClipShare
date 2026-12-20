@@ -36,6 +36,7 @@ gradle.taskGraph.whenReady {
 android {
     namespace = "com.adesmith001.clipshare"
     buildFeatures { buildConfig = true }
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../test/fixtures/media_merge"))
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

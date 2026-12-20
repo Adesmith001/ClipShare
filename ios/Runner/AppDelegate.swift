@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import Flutter
 import ImageIO
@@ -17,6 +18,32 @@ import UniformTypeIdentifiers
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    let mediaMerge = FlutterMethodChannel(
+      name: "clipshare/media_merge",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    mediaMerge.setMethodCallHandler { call, result in
+      guard call.method == "mergeAndSave" else { result(FlutterMethodNotImplemented); return }
+      guard let arguments = call.arguments as? [String: String],
+            let video = arguments["video"], let audio = arguments["audio"] else {
+        result(FlutterError(code: "invalid_argument", message: nil, details: nil))
+        return
+      }
+      Task { @MainActor in
+        let output = FileManager.default.temporaryDirectory
+          .appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
+        do {
+          try await Self.mergeMedia(video: URL(fileURLWithPath: video), audio: URL(fileURLWithPath: audio), output: output)
+          self.saveToPhotos(output) { value in
+            try? FileManager.default.removeItem(at: output)
+            result(value)
+          }
+        } catch {
+          try? FileManager.default.removeItem(at: output)
+          result(FlutterError(code: "merge_failed", message: nil, details: nil))
+        }
+      }
+    }
     let preferences = FlutterMethodChannel(
       name: "clipshare/preferences",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -284,6 +311,38 @@ import UniformTypeIdentifiers
           FileManager.default.fileExists(atPath: file.path)
     else { return nil }
     return file
+  }
+
+  static func mergeMedia(video: URL, audio: URL, output: URL) async throws {
+    let videoAsset = AVURLAsset(url: video)
+    let audioAsset = AVURLAsset(url: audio)
+    guard let videoTrack = try await videoAsset.loadTracks(withMediaType: .video).first,
+          let audioTrack = try await audioAsset.loadTracks(withMediaType: .audio).first else {
+      throw URLError(.cannotDecodeContentData)
+    }
+    let composition = AVMutableComposition()
+    guard let videoDestination = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+          let audioDestination = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+      throw URLError(.cannotDecodeContentData)
+    }
+    let videoRange = try await videoTrack.load(.timeRange)
+    let audioRange = try await audioTrack.load(.timeRange)
+    guard videoRange.duration.isNumeric, audioRange.duration.isNumeric,
+          videoRange.duration > .zero, audioRange.duration > .zero else {
+      throw URLError(.cannotDecodeContentData)
+    }
+    try videoDestination.insertTimeRange(videoRange, of: videoTrack, at: .zero)
+    videoDestination.preferredTransform = try await videoTrack.load(.preferredTransform)
+    try audioDestination.insertTimeRange(CMTimeRange(start: audioRange.start, duration: CMTimeMinimum(videoRange.duration, audioRange.duration)), of: audioTrack, at: .zero)
+    guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough),
+          export.supportedFileTypes.contains(.mp4) else { throw URLError(.cannotDecodeContentData) }
+    export.outputURL = output
+    export.outputFileType = .mp4
+    export.shouldOptimizeForNetworkUse = true
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      export.exportAsynchronously { continuation.resume() }
+    }
+    guard export.status == .completed else { throw export.error ?? URLError(.cannotDecodeContentData) }
   }
 
   private func presenter() -> UIViewController? {

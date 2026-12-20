@@ -34,6 +34,31 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "clipshare/media_merge").setMethodCallHandler { call, result ->
+            if (call.method != "mergeAndSave") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val video = call.argument<String>("video")?.let { java.io.File(it) }
+            val audio = call.argument<String>("audio")?.let { java.io.File(it) }
+            if (video == null || audio == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                result.error("invalid_argument", null, null)
+                return@setMethodCallHandler
+            }
+            val context = applicationContext
+            Thread {
+                val output = java.io.File(context.cacheDir, "merge-${java.util.UUID.randomUUID()}.mp4")
+                try {
+                    MediaMerge.merge(video, audio, output)
+                    MediaMerge.saveToGallery(context, output)
+                    runOnUiThread { result.success(true) }
+                } catch (_: Exception) {
+                    runOnUiThread { result.error("merge_failed", null, null) }
+                } finally {
+                    output.delete()
+                }
+            }.start()
+        }
         MethodChannel(messenger, "clipshare/preferences").setMethodCallHandler { call, result ->
             val prefs = getSharedPreferences("clipshare_settings", Context.MODE_PRIVATE)
             val allowed = mapOf(

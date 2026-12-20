@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'release_notes.dart';
+import 'media_merge.dart';
 
 class AppPreferences extends ChangeNotifier {
   static const _channel = MethodChannel('clipshare/preferences');
@@ -196,6 +197,17 @@ class SettingsScreen extends StatelessWidget {
                   trailing: const Icon(Icons.open_in_new_rounded),
                   onTap: onTestFlight,
                 ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.video_library_outlined),
+                title: const Text('Combine media tracks'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MediaMergeScreen(),
+                  ),
+                ),
+              ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.school_outlined),

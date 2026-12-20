@@ -117,6 +117,12 @@ Signing secrets must exist in ClipShare’s Actions settings. Android requires `
 
 Public X metadata can fall back to FxTwitter when the embed endpoint fails. Only the post ID is sent, with no account/session data. Media downloads remain restricted to Twitter’s CDN. Public Threads posts support photos, videos, and carousels, including native share intake on both platforms.
 
+For the Blender Foundation's verified Big Buck Bunny, Sintel, and Tears of Steel YouTube uploads (`YE7VzlLtp-4`, `aqz-KE-bpKQ`, `eRsGyueVLvQ`, `R6MlUcmOul8`), ClipShare retrieves a downloadable combined MP4 from the creator's official [PeerTube server](https://video.blender.org/). It checks the exact video identity and download permission. The films are Creative Commons Attribution works by the Blender Foundation. Other links are unaffected by this integration.
+
 YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.
 
 Every push to `main` now starts `upload-testflight.yml` and `android-beta-aab.yml`. TestFlight first calls the signed Store beta build, whose live YouTube check blocks release while the download path is broken. Android still produces an AAB for manual upload. The existing TestFlight upload step is retained; its optional run ID can upload an existing signed build.
+
+For independently downloadable video and audio tracks, open **Settings → Combine media tracks**. Enter direct HTTPS MP4 video and AAC audio URLs. ClipShare downloads the files temporarily, combines them using Android MediaMuxer (Android 10+) or iOS AVFoundation, saves the result to Gallery or Photos, and clears the temporary files. The operation runs on the device.
+
+A publisher that offers separate downloadable tracks can publish a same-origin HTTPS file ending in `.clipshare.json` with `{"version":1,"downloadEnabled":true,"video":"video.mp4","audio":"audio.m4a"}`. Paste that manifest URL into the main Media link field to download, merge, and save the tracks locally. This format is for direct publisher downloads and requires the publisher to provide the manifest.

@@ -12,6 +12,7 @@ import 'library.dart';
 import 'library_help.dart';
 import 'release_notes.dart';
 import 'settings.dart';
+import 'media_merge.dart';
 import 'brand.dart';
 import 'app_updates.dart';
 import 'build_mode.dart';
@@ -125,6 +126,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   final _link = TextEditingController();
   final _search = TextEditingController();
   Timer? _progressTimer;
+  Timer? _saveToastTimer;
+  OverlayEntry? _saveToast;
   List<Map<Object?, Object?>> _sharedLinks = const [];
   bool _inboxUnavailable = false;
   bool? _initialLibraryEmpty;
@@ -279,6 +282,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     if (widget.preferences == null) _preferences.dispose();
     _lifecycle.dispose();
     _progressTimer?.cancel();
+    _dismissSaveToast();
     _link.dispose();
     _search.dispose();
     if (_hasNativeDownloads) _channel.setMethodCallHandler(null);
@@ -336,9 +340,33 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _addLink() async {
     if (_adding || _busy) return;
-    if (_tutorialOpen && _tutorialStep == 3) setState(() => _tutorialStep = 4);
     final text = extractMediaLink(_link.text)?.toString() ?? _link.text.trim();
     final url = Uri.tryParse(text);
+    if (isTrackManifest(url)) {
+      setState(() => _adding = true);
+      try {
+        final tracks = await resolveTrackManifest(url!);
+        final saved = await downloadAndMergeTracks(tracks.video, tracks.audio);
+        if (mounted) {
+          if (saved) _link.clear();
+          _showMessage(
+            saved
+                ? 'Combined video saved to Gallery or Photos.'
+                : 'Could not combine the tracks.',
+          );
+        }
+      } on Exception {
+        if (mounted) {
+          _showMessage(
+            'Could not download or combine tracks from this publisher.',
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _adding = false);
+      }
+      return;
+    }
+    if (_tutorialOpen && _tutorialStep == 3) setState(() => _tutorialStep = 4);
     if (isSocialVideo(url)) {
       await _downloadPost(url!);
       return;
@@ -600,6 +628,51 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _dismissSaveToast() {
+    _saveToastTimer?.cancel();
+    _saveToast?.remove();
+    _saveToast?.dispose();
+    _saveToast = null;
+  }
+
+  void _showSaveToast(bool success) {
+    _dismissSaveToast();
+    final colors = Theme.of(context).colorScheme;
+    _saveToast = OverlayEntry(
+      builder: (context) => Positioned.fill(
+        child: IgnorePointer(
+          child: SafeArea(
+            minimum: const EdgeInsets.all(16),
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Material(
+                key: const Key('saveToast'),
+                color: colors.inverseSurface,
+                elevation: 4,
+                borderRadius: BorderRadius.circular(16),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      success ? 'Saved' : 'Try again',
+                      style: TextStyle(color: colors.onInverseSurface),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    Overlay.of(context).insert(_saveToast!);
+    _saveToastTimer = Timer(const Duration(seconds: 2), _dismissSaveToast);
   }
 
   Future<void> _initialize() async {
@@ -876,6 +949,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
     }
     if (!mounted) return;
+    if (['export', 'saveToPhotos', 'exportToFiles'].contains(action)) {
+      _showSaveToast(completed > 0 && failed == 0);
+      return;
+    }
     _showMessage(
       '$completed completed · $failed failed · $skipped skipped'
       '${failureCode == null ? '' : '. ${downloadErrorMessage(failureCode)}'}',
