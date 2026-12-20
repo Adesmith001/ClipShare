@@ -374,7 +374,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     if (!isDirectVideo(url) && !isDirectImage(url)) {
       await _persistDiagnostic('unsupported', url: url, stage: 'recognition');
       if (!mounted) return;
-      _showMessage('Paste a supported post link or a direct media link.');
+      _showMessage(switch (diagnosticProvider(url)) {
+        'youtube' => 'Paste a link to one YouTube video.',
+        'threads' => 'Paste a link to one Threads post.',
+        _ => 'Paste a supported post link or a direct media link.',
+      });
       return;
     }
     setState(() => _adding = true);

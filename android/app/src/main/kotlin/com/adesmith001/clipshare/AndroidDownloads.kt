@@ -48,13 +48,14 @@ internal class AndroidDownloads(
                 host in setOf("instagram.com", "www.instagram.com", "m.instagram.com") ->
                     Regex("^/(?:p|reels?|tv)/[\\w-]+/?$").matches(path)
                 host in setOf("threads.com", "www.threads.com", "threads.net", "www.threads.net") ->
-                    Regex("^/(?:@[^/]+/post|t)/[\\w-]+/?$").matches(path)
-                host == "youtu.be" || host in setOf("youtube.com", "www.youtube.com", "m.youtube.com") -> {
+                    Regex("^/(?:@[^/]+/post|t|share)/[\\w-]+/?$").matches(path)
+                host == "youtu.be" || host in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") -> {
                     val parts = url.pathSegments
                     val id = when {
                         host == "youtu.be" && parts.size == 1 -> parts[0]
+                        host == "youtu.be" -> null
                         path == "/watch" -> url.getQueryParameter("v")
-                        parts.size == 2 && parts[0] in setOf("shorts", "live") -> parts[1]
+                        parts.size == 2 && parts[0] in setOf("shorts", "live", "embed") -> parts[1]
                         else -> null
                     }
                     id != null && Regex("^[A-Za-z0-9_-]{11}$").matches(id)
@@ -115,7 +116,8 @@ internal class AndroidDownloads(
                     host == "pin.it" -> "pin.it:${url.pathSegments.single()}"
                     host == "pinterest.com" || host.endsWith(".pinterest.com") ->
                         "pinterest:${Regex("(?:[\\w-]+--)?([0-9]+)/?$").find(path)!!.groupValues[1]}"
-                    host in setOf("threads.com", "www.threads.com", "threads.net", "www.threads.net") -> "threads:${url.pathSegments.last()}"
+                    host in setOf("threads.com", "www.threads.com", "threads.net", "www.threads.net") ->
+                        if (url.pathSegments.first() == "share") "threads:share:${url.pathSegments.last()}" else "threads:${url.pathSegments.last()}"
                     host.contains("instagram.com") -> "instagram:${url.pathSegments.last()}"
                     host.contains("youtube.com") || host == "youtu.be" ->
                         "youtube:${if (path == "/watch") url.getQueryParameter("v") else url.pathSegments.last()}"

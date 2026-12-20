@@ -55,6 +55,17 @@ final class RunnerTests: XCTestCase {
     XCTAssertEqual(try SharedLinks.entries().count, 9)
   }
 
+  func testThreadsAndYouTubeShareForms() {
+    let watch = "https://www.youtube.com/watch?v=kQf7sUyjQ_o"
+    for link in ["https://youtu.be/kQf7sUyjQ_o", watch + "&list=example",
+                 "https://m.youtube.com/embed/kQf7sUyjQ_o"] {
+      XCTAssertEqual(SharedLinks.canonicalSource(URL(string: link)!)?.absoluteString, watch)
+    }
+    let share = "https://www.threads.com/share/Dg3BRUqtq"
+    XCTAssertEqual(SharedLinks.canonicalSource(URL(string: share + "?tracking=1")!)?.absoluteString, share)
+    XCTAssertNil(SharedLinks.canonicalSource(URL(string: "https://www.youtube.com/playlist?list=example")!))
+  }
+
   func testTikTokShortSharesAndExtensionlessVideoDownloads() throws {
     let source = URL(string: "https://www.tiktok.com/@creator/video/6742501081818877190?tracking=first")!
     let alias = URL(string: "https://vm.tiktok.com/ZExample/")!

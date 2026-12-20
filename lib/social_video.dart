@@ -55,6 +55,7 @@ final _postPath = RegExp(r'^/(?:i/web|[^/]+)/status/([0-9]+)(?:/|$)');
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 final _instagramPath = RegExp(r'^/(?:p|reels?|tv)/([\w-]+)/?$');
 final _threadsPostPath = RegExp(r'^/(?:@[^/]+/post|t)/([\w-]+)/?$');
+final _threadsSharePath = RegExp(r'^/share/([\w-]+)/?$');
 final _tiktokPath = RegExp(r'^/@[\w.-]+/video/([0-9]+)/?$');
 final _tiktokMobilePath = RegExp(r'^/v/([0-9]+)\.html/?$');
 final _jsonScript = RegExp(
@@ -71,23 +72,31 @@ String? _instagramCode(Uri url) =>
     ? _instagramPath.firstMatch(url.path)?.group(1)
     : null;
 
-String? _threadsCode(Uri url) =>
-    const {
-      'threads.com',
-      'www.threads.com',
-      'threads.net',
-      'www.threads.net',
-    }.contains(url.host)
+const _threadsHosts = {
+  'threads.com',
+  'www.threads.com',
+  'threads.net',
+  'www.threads.net',
+};
+
+String? _threadsCode(Uri url) => _threadsHosts.contains(url.host)
     ? _threadsPostPath.firstMatch(url.path)?.group(1)
+    : null;
+
+String? _threadsShare(Uri url) => _threadsHosts.contains(url.host)
+    ? _threadsSharePath.firstMatch(url.path)?.group(1)
     : null;
 
 String? _youtubeId(Uri url) {
   final parts = url.pathSegments;
   final id = switch (url.host) {
     'youtu.be' when parts.length == 1 => parts.first,
-    'youtube.com' || 'www.youtube.com' || 'm.youtube.com' => switch (parts) {
+    'youtube.com' ||
+    'www.youtube.com' ||
+    'm.youtube.com' ||
+    'music.youtube.com' => switch (parts) {
       ['watch'] => url.queryParameters['v'],
-      ['shorts' || 'live', final String id] => id,
+      ['shorts' || 'live' || 'embed', final String id] => id,
       _ => null,
     },
     _ => null,
@@ -159,6 +168,7 @@ bool isSocialVideo(Uri? url) =>
         _youtubeId(url) != null ||
         _instagramCode(url) != null ||
         _threadsCode(url) != null ||
+        _threadsShare(url) != null ||
         isTikTokLink(url));
 
 // Match pending/retry metadata before the native queue learns a short-link alias.
@@ -179,6 +189,8 @@ String mediaSourceKey(Uri? url) {
   if (instagram != null) return 'instagram:$instagram';
   final threads = _threadsCode(url);
   if (threads != null) return 'threads:$threads';
+  final share = _threadsShare(url);
+  if (share != null) return 'threads:share:$share';
   if (url.host == 'pin.it' && url.pathSegments.length == 1) {
     return 'pin.it:${url.pathSegments.single}';
   }
@@ -223,6 +235,27 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
         title: _title(_field(_field(post, 'caption'), 'text')),
       );
     }
+    final share = _threadsShare(url);
+    if (share != null) {
+      final source = Uri.https('www.threads.com', '/share/$share');
+      final request = await client.getUrl(source).timeout(_timeout);
+      request.followRedirects = false;
+      final response = await request.close().timeout(_timeout);
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      if (response.statusCode < 300 ||
+          response.statusCode >= 400 ||
+          location == null) {
+        throw const ResolutionFailure('resolution', 'unavailable');
+      }
+      final target = source.resolve(location);
+      if (!isHttpsLink(target) ||
+          target.port != 443 ||
+          _threadsCode(target) == null) {
+        throw const ResolutionFailure('resolution', 'unavailable');
+      }
+      await response.drain<void>().timeout(_timeout);
+      url = target;
+    }
     final threadsCode = _threadsCode(url);
     if (threadsCode != null) {
       final source = Uri.https('www.threads.com', url.path);
@@ -235,13 +268,14 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
               'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         },
       );
-      final items = html == null
-          ? <MediaItem>[]
-          : threadsMedia(html, threadsCode);
-      if (items.isEmpty) {
-        throw const FormatException('Threads media unavailable.');
+      final post = html == null ? null : _threadsPagePost(html, threadsCode);
+      if (post == null) {
+        throw const ResolutionFailure('resolution', 'unavailable');
       }
-      final post = _threadsPagePost(html!, threadsCode);
+      final items = _threadsItems(post);
+      if (items.isEmpty) {
+        throw const ResolutionFailure('resolution', 'provider_empty');
+      }
       return (
         source: source,
         items: items,
@@ -697,6 +731,7 @@ Object? _threadsPost(Object? value, String code, int depth) {
         'video_versions',
         'image_versions2',
         'carousel_media',
+        'text_post_app_info',
       }.any((key) => _field(value, key) != null)) {
     return value;
   }

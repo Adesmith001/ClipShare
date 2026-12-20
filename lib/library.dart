@@ -8,7 +8,7 @@ String mediaSource(DownloadEntry entry) {
           .replaceFirst(RegExp(r'^(www|m|mobile)\.'), '') ??
       '';
   return switch (host) {
-    'youtube.com' || 'youtu.be' => 'YouTube',
+    'youtube.com' || 'music.youtube.com' || 'youtu.be' => 'YouTube',
     'pinterest.com' || 'pin.it' => 'Pinterest',
     'twitter.com' || 'x.com' => 'X',
     'instagram.com' => 'Instagram',

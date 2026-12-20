@@ -146,7 +146,7 @@ enum SharedLinks {
       return valid(path[index]) ? URL(string: "https://www.instagram.com/p/\(path[index])/") : nil
     }
     if ["threads.com", "www.threads.com", "threads.net", "www.threads.net"].contains(host),
-       url.path.range(of: "^/(?:@[^/]+/post|t)/[A-Za-z0-9_-]+/?$", options: .regularExpression) != nil {
+       url.path.range(of: "^/(?:@[^/]+/post|t|share)/[A-Za-z0-9_-]+/?$", options: .regularExpression) != nil {
       return URL(string: "https://www.threads.com/\(path.joined(separator: "/"))")
     }
     if ["twitter.com", "www.twitter.com", "mobile.twitter.com", "x.com", "www.x.com", "mobile.x.com"].contains(host),
@@ -164,10 +164,10 @@ enum SharedLinks {
       return URL(string: "https://www.pinterest.com/pin/\(pin)/")
     }
     var youtubeID: String?
-    if host == "youtu.be" { youtubeID = path.first }
+    if host == "youtu.be", path.count == 1 { youtubeID = path.first }
     else if ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].contains(host) {
-      if path.first == "watch" { youtubeID = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value }
-      else if path.count >= 2, ["shorts", "live"].contains(path[0]) { youtubeID = path[1] }
+      if path == ["watch"] { youtubeID = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "v" })?.value }
+      else if path.count == 2, ["shorts", "live", "embed"].contains(path[0]) { youtubeID = path[1] }
     }
     if let id = youtubeID, id.count == 11, valid(id) { return URL(string: "https://www.youtube.com/watch?v=\(id)") }
     if isDirectVideo(url) || imageExtension(url) != nil {

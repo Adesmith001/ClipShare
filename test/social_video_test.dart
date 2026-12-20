@@ -129,6 +129,9 @@ void main() {
       'https://www.youtube.com/watch?v=Dpp1sIL1m5Q',
       'https://www.youtube.com/shorts/Dpp1sIL1m5Q',
       'https://youtu.be/Dpp1sIL1m5Q',
+      'https://youtu.be/kQf7sUyjQ_o',
+      'https://m.youtube.com/embed/kQf7sUyjQ_o',
+      'https://music.youtube.com/watch?v=kQf7sUyjQ_o&list=example',
     ]) {
       expect(isSocialVideo(Uri.parse(url)), isTrue);
     }
@@ -168,6 +171,8 @@ void main() {
       'https://www.threads.com/@name/post/AbC123',
       'https://threads.net/@name/post/AbC123',
       'https://www.threads.com/t/AbC123',
+      'https://www.threads.com/share/Dg3BRUqtq',
+      'https://www.threads.com/share/FKfTQ4b81',
     ]) {
       expect(isSocialVideo(Uri.parse(url)), isTrue, reason: url);
     }
@@ -176,6 +181,10 @@ void main() {
       isFalse,
     );
     expect(isSocialVideo(Uri.parse('https://www.threads.com/@name')), isFalse);
+    expect(
+      mediaSourceKey(Uri.parse('https://threads.net/share/AbC123?tracking=1')),
+      isNot(mediaSourceKey(Uri.parse('https://www.threads.com/t/AbC123'))),
+    );
   });
 
   test('resolves the matching Threads post media in carousel order', () {

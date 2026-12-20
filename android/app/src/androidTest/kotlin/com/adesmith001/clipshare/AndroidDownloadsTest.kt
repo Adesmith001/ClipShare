@@ -10,6 +10,10 @@ class AndroidDownloadsTest : AndroidTestCase() {
     fun testThreadsShareIntake() {
         assertTrue(AndroidDownloads.socialLink(Uri.parse("https://threads.com/@name/post/AbC123")))
         assertTrue(AndroidDownloads.socialLink(Uri.parse("https://threads.net/t/AbC123")))
+        assertTrue(AndroidDownloads.socialLink(Uri.parse("https://www.threads.com/share/Dg3BRUqtq")))
+        assertTrue(AndroidDownloads.socialLink(Uri.parse("https://m.youtube.com/embed/kQf7sUyjQ_o")))
+        assertTrue(AndroidDownloads.socialLink(Uri.parse("https://youtu.be/kQf7sUyjQ_o")))
+        assertFalse(AndroidDownloads.socialLink(Uri.parse("https://www.youtube.com/playlist?list=example")))
         assertFalse(AndroidDownloads.socialLink(Uri.parse("https://threads.com.evil.test/@name/post/AbC123")))
 
     }
@@ -44,7 +48,7 @@ class AndroidDownloadsTest : AndroidTestCase() {
         val created = mutableListOf<Long>()
         val downloads = AndroidDownloads(context, enqueueTransfer = {
             (Long.MAX_VALUE - 4000 - created.size).also { created += it }
-        }, transferState = { "downloading" })
+        }, transferState = { id -> if (id in created) "downloading" else null })
         val stamp = System.nanoTime().toString()
         val source = Uri.parse("https://www.tiktok.com/@_/video/$stamp")
         val shared = Uri.parse("https://vm.tiktok.com/Z$stamp/")
