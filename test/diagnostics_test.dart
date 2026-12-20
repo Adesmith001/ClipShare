@@ -6,6 +6,63 @@ import 'package:clipshare/social_video.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('YouTube retries a successful manifest with no combined MP4', () async {
+    final safe = (
+      url: Uri.parse(
+        'https://r1.googlevideo.com/videoplayback?mime=video%2Fmp4',
+      ),
+      container: 'mp4',
+      bitrate: 1200,
+    );
+    final unsafe = (
+      url: Uri.parse(
+        'https://googlevideo.com.evil.test/videoplayback?mime=video%2Fmp4',
+      ),
+      container: 'mp4',
+      bitrate: 9999,
+    );
+    var alternateCalls = 0;
+    final selected = await resolveYouTubeCandidate(() async => [], () async {
+      alternateCalls++;
+      return [unsafe, safe];
+    });
+    expect(selected, safe);
+    expect(alternateCalls, 1);
+    expect(selectYouTubeCandidate([unsafe]), isNull);
+    await expectLater(
+      resolveYouTubeCandidate(() async => [unsafe], () async {
+        fail('Unsafe URLs must not trigger a provider fallback');
+      }),
+      throwsA(isA<ResolutionFailure>()),
+    );
+    await expectLater(
+      resolveYouTubeCandidate(
+        () async => throw const ResolutionFailure('resolution', 'unavailable'),
+        () async {
+          fail('Access failures must not trigger a provider fallback');
+        },
+      ),
+      throwsA(isA<ResolutionFailure>()),
+    );
+  });
+
+  test('X falls back when primary media details contain no playable media', () {
+    final post = {
+      'mediaDetails': [
+        {
+          'type': 'video',
+          'video_info': {'variants': []},
+        },
+      ],
+      'video': {
+        'variants': [
+          {'src': 'https://video.twimg.com/video.mp4'},
+        ],
+      },
+    };
+    expect(xMedia(post).single.url.path, '/video.mp4');
+  });
+
   test('reported link shapes are recognized and classified', () {
     final x = Uri.parse(
       'https://x.com/example/status/1234567890123456789/video/1?a=example&s=46',
