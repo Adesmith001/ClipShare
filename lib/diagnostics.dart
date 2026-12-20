@@ -180,4 +180,3 @@ class ResolutionFailure implements Exception {
   final String stage, code;
   final int? status;
 }
-
