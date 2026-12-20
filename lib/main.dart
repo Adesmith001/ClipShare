@@ -214,8 +214,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<DiagnosticJournal?> _journal() => _journalFuture ??= () async {
     try {
-      final path = await _channel.invokeMethod<String>('diagnosticsDirectory');
-      return path == null ? null : DiagnosticJournal(Directory(path));
+      final path = await _channel.invokeMethod<Object?>('diagnosticsDirectory');
+      return path is String ? DiagnosticJournal(Directory(path)) : null;
     } on PlatformException {
       return null;
     } on MissingPluginException {
