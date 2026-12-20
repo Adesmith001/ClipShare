@@ -118,3 +118,5 @@ Signing secrets must exist in ClipShare’s Actions settings. Android requires `
 Public X metadata can fall back to FxTwitter when the embed endpoint fails. Only the post ID is sent, with no account/session data. Media downloads remain restricted to Twitter’s CDN. Public Threads posts support photos, videos, and carousels, including native share intake on both platforms.
 
 YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.
+
+Every push to `main` now starts `upload-testflight.yml` and `android-beta-aab.yml`. TestFlight first calls the signed Store beta build, whose live YouTube check blocks release while the download path is broken. Android still produces an AAB for manual upload. The existing TestFlight upload step is retained; its optional run ID can upload an existing signed build.

@@ -1,11 +1,14 @@
 name: Upload IPA to TestFlight
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       run_id:
         description: "GitHub Actions Run ID containing the signed IPA"
-        required: true
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -13,7 +16,14 @@ permissions:
   actions: read
 
 jobs:
+  build:
+    if: github.event_name == 'push' || inputs.run_id == ''
+    uses: ./.github/workflows/store-beta.yml
+    secrets: inherit
+
   upload:
+    needs: build
+    if: always() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.run_id != '' && needs.build.result == 'skipped'))
     runs-on: macos-latest
     timeout-minutes: 30
 
@@ -21,8 +31,9 @@ jobs:
       - name: Download existing build artifacts
         uses: actions/download-artifact@v4
         with:
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: ClipShare-store-beta-ipa
           path: artifacts
 
       - name: Locate IPA

@@ -1,5 +1,7 @@
 name: Android Beta AAB
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,7 +39,7 @@ jobs:
           trap 'rm -f "$CLIPSHARE_STORE_FILE"' EXIT
           umask 077
           printf '%s' "$BETA_KEYSTORE_BASE64" | base64 -d > "$CLIPSHARE_STORE_FILE"
-          flutter build appbundle --release --no-pub --dart-define=STORE_BETA=true
+          flutter build appbundle --release --no-pub --dart-define=STORE_BETA=true --build-number="$((1000 + GITHUB_RUN_NUMBER))"
           test -s build/app/outputs/bundle/release/app-release.aab
           jarsigner -verify build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v7

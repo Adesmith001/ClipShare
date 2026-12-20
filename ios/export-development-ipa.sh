@@ -28,6 +28,10 @@ elif [[ "$mode" != development ]]; then
   echo 'Unsupported distribution mode.' >&2
   exit 1
 fi
+if [[ -n "${CLIPSHARE_BUILD_NUMBER:-}" ]]; then
+  [[ "$CLIPSHARE_BUILD_NUMBER" =~ ^[0-9]+$ ]] || { echo 'Invalid build number' >&2; exit 1; }
+  flutter_options+=("--build-number=$CLIPSHARE_BUILD_NUMBER")
+fi
 extension_bundle="$runner_bundle.ShareExtension"
 
 work_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/clipshare-signing.XXXXXX")

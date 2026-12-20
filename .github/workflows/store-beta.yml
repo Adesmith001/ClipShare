@@ -1,5 +1,6 @@
 name: Store beta build
 on:
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +21,8 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
           flutter test --no-pub --dart-define=STORE_BETA=true
+      - name: Verify live YouTube download before release
+        run: dart run tool/verify_youtube_release.dart
       - name: Test native store-beta intake
         run: |
           flutter precache --ios
@@ -32,6 +35,8 @@ jobs:
             CLIPSHARE_BUNDLE_ID=com.adesmith001.clipshare.beta \
             CLIPSHARE_APP_GROUP=group.com.adesmith001.clipshare.beta \
             'CLIPSHARE_DISPLAY_NAME=ClipShare Beta' 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STORE_BETA'
+      - name: Set unique CI build number
+        run: echo "CLIPSHARE_BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Sign App Store beta
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
