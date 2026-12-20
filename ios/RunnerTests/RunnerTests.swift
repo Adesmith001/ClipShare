@@ -38,7 +38,7 @@ final class RunnerTests: XCTestCase {
       XCTAssertNotNil(SharedLinks.canonicalSource(url), text)
       XCTAssertTrue(try SharedLinks.enqueuePending(url), text)
     }
-    XCTAssertEqual(try SharedLinks.entries().count, 7)
+    XCTAssertEqual(try SharedLinks.entries().count, 9)
   }
 
   func testTikTokShortSharesAndExtensionlessVideoDownloads() throws {
