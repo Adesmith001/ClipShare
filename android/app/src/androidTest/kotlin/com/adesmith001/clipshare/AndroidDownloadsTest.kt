@@ -7,6 +7,32 @@ import java.io.File
 /** Runs on a device without third-party test dependencies or network access. */
 @Suppress("DEPRECATION")
 class AndroidDownloadsTest : AndroidTestCase() {
+    fun testDiagnosticFailureAndRecoveryAreRecordedOnce() {
+        val id = Long.MAX_VALUE - 9010
+        var state = "downloading"
+        val downloads = AndroidDownloads(context, enqueueTransfer = { id }, transferState = { state })
+        val dir = downloads.diagnosticsDirectory()
+        val before = dir.listFiles().orEmpty().toSet()
+        try {
+            assertTrue(downloads.enqueue(Uri.parse("https://example.com/${System.nanoTime()}.mp4?token=private")))
+            state = "failed"
+            downloads.entries(setOf(id))
+            downloads.entries(setOf(id))
+            state = "saved"
+            downloads.entries(setOf(id))
+            downloads.entries(setOf(id))
+            val added = dir.listFiles().orEmpty().filter { it !in before }
+            val codes = added.map { org.json.JSONObject(it.readText()).getString("code") }
+            assertEquals(2, codes.size)
+            assertTrue(codes.contains("download_missing"))
+            assertTrue(codes.contains("recovered"))
+            assertTrue(added.none { it.readText().contains("private") })
+        } finally {
+            downloads.delete(id)
+            dir.listFiles().orEmpty().filter { it !in before }.forEach { it.delete() }
+        }
+    }
+
     fun testTikTokSharesResolveExtensionlessVideosAndRememberAliases() {
         val created = mutableListOf<Long>()
         val downloads = AndroidDownloads(context, enqueueTransfer = {
