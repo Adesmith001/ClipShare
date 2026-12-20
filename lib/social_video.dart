@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'diagnostics.dart';
+
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 bool isHttpsLink(Uri? url) =>
@@ -214,7 +216,9 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
       });
       final post = await _requestJson(client, endpoint);
       final items = xMedia(post);
-      if (items.isEmpty) throw const FormatException('No media on this post.');
+      if (items.isEmpty) {
+        throw const ResolutionFailure('resolution', 'provider_empty');
+      }
       return (
         source: Uri.https('x.com', '/i/web/status/$postId'),
         items: items,
@@ -335,7 +339,12 @@ Future<ResolvedMedia> _resolveYouTube(String id) async {
           url.queryParameters['mime'] == 'video/mp4';
     });
     if (muxed.isEmpty) {
-      throw const FormatException('No combined YouTube MP4 available.');
+      throw ResolutionFailure(
+        'stream_selection',
+        manifest.muxed.any((s) => s.container.name == 'mp4')
+            ? 'unsafe_stream'
+            : 'no_combined_stream',
+      );
     }
     final best = muxed.reduce(
       (a, b) => a.bitrate.bitsPerSecond >= b.bitrate.bitsPerSecond ? a : b,
@@ -355,7 +364,13 @@ Future<ResolvedMedia> _resolveYouTube(String id) async {
       title: title,
     );
   } on VideoUnavailableException {
-    throw const FormatException('YouTube video unavailable.');
+    throw const ResolutionFailure('resolution', 'unavailable');
+  } on VideoUnplayableException {
+    throw const ResolutionFailure('resolution', 'unavailable');
+  } on RequestLimitExceededException {
+    throw const ResolutionFailure('resolution', 'rate_limited');
+  } on YoutubeExplodeException {
+    throw const ResolutionFailure('resolution', 'provider_response');
   } finally {
     youtube.close();
   }
@@ -367,7 +382,14 @@ Future<Object?> _requestJson(
   Map<String, String> headers = const {},
 }) async {
   final text = await _requestText(client, endpoint, headers: headers);
-  return text == null ? null : jsonDecode(text);
+  if (text == null) {
+    throw const ResolutionFailure('resolution', 'provider_http', status: 404);
+  }
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    throw const ResolutionFailure('resolution', 'provider_response');
+  }
 }
 
 Future<String?> _requestText(
@@ -389,7 +411,11 @@ Future<String?> _requestText(
     throw const InstagramSignInRequired();
   }
   if (response.statusCode != HttpStatus.ok) {
-    throw HttpException('Provider returned HTTP ${response.statusCode}.');
+    throw ResolutionFailure(
+      'resolution',
+      'provider_http',
+      status: response.statusCode,
+    );
   }
   final text = StringBuffer();
   await utf8.decoder.bind(response).timeout(_timeout).forEach((chunk) {
@@ -469,8 +495,22 @@ Uri? _instagramVideo(Object? post) {
   return null;
 }
 
-List<MediaItem> xMedia(Object? post) {
+Object? _xDetails(Object? post) {
   final details = _field(post, 'mediaDetails');
+  if (details is List && details.isNotEmpty) return details;
+  final extended = _field(_field(post, 'extended_entities'), 'media');
+  if (extended is List && extended.isNotEmpty) return extended;
+  final video = _field(post, 'video');
+  if (_field(video, 'variants') is List) {
+    return [
+      {'video_info': video},
+    ];
+  }
+  return null;
+}
+
+List<MediaItem> xMedia(Object? post) {
+  final details = _xDetails(post);
   if (details is! List) return [];
   final urls = [for (final item in details) _xVideo(item) ?? _xPhoto(item)];
   // Prior versions saved only the first playable video, or the first photo.
@@ -543,7 +583,7 @@ Object? _instagramPost(Object? value, String code, int depth) {
 }
 
 Uri? xMp4(Object? json) {
-  final details = _field(json, 'mediaDetails');
+  final details = _xDetails(json);
   if (details is! List) return null;
   for (final item in details) {
     final url = _xVideo(item);
@@ -558,7 +598,7 @@ Uri? _xVideo(Object? item) {
   Uri? selected;
   num bestBitrate = -1;
   for (final variant in variants) {
-    final value = _field(variant, 'url');
+    final value = _field(variant, 'url') ?? _field(variant, 'src');
     final url = value is String ? Uri.tryParse(value) : null;
     if (!isDirectVideo(url) || url!.host != 'video.twimg.com') continue;
     final valueBitrate = _field(variant, 'bitrate');
@@ -593,3 +633,4 @@ Uri? pinterestMp4(Object? json) {
 }
 
 Object? _field(Object? value, String key) => value is Map ? value[key] : null;
+
