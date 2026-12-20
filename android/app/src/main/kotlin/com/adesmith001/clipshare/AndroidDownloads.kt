@@ -129,6 +129,32 @@ internal class AndroidDownloads(
     private val manager = context.getSystemService(DownloadManager::class.java)
     private val history = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
 
+    fun diagnosticsDirectory(): File = File(context.filesDir, "diagnostics").also { it.mkdirs() }
+
+    private fun diagnostic(code: String, stage: String, source: String, status: Int? = null) {
+        val host = Uri.parse(source).host?.lowercase().orEmpty()
+        fun domain(value: String) = host == value || host.endsWith(".$value")
+        val provider = when {
+            domain("youtube.com") || host == "youtu.be" -> "youtube"
+            domain("x.com") || domain("twitter.com") -> "x"
+            domain("instagram.com") -> "instagram"
+            domain("tiktok.com") -> "tiktok"
+            domain("pinterest.com") || host == "pin.it" -> "pinterest"
+            host.isEmpty() -> "unknown"
+            else -> "direct"
+        }
+        try {
+            val event = org.json.JSONObject().put("at", System.currentTimeMillis())
+                .put("provider", provider).put("stage", stage).put("code", code)
+            if (status != null && status in 100..599) event.put("status", status)
+            val directory = diagnosticsDirectory()
+            val name = UUID.randomUUID().toString()
+            val temp = File(directory, "$name.tmp")
+            temp.writeText(event.toString())
+            temp.renameTo(File(directory, "$name.json"))
+        } catch (_: Exception) { /* Do not disrupt the library if logging fails. */ }
+    }
+
     fun enqueue(url: Uri): Boolean = synchronized(changeLock) {
         require(supportedLink(url))
         if (!socialLink(url)) return@synchronized queue(url)
@@ -280,6 +306,7 @@ internal class AndroidDownloads(
         val progress = mutableMapOf<Long, Double>()
         val sizes = mutableMapOf<Long, Long>()
         val errors = mutableMapOf<Long, String>()
+        val httpStatuses = mutableMapOf<Long, Int>()
         manager.query(DownloadManager.Query().setFilterById(*sources.keys.toLongArray())).use { row ->
             val idColumn = row.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
             val statusColumn = row.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
@@ -302,7 +329,10 @@ internal class AndroidDownloads(
                 when {
                     status == DownloadManager.STATUS_SUCCESSFUL && states[id] == "failed" ->
                         errors[id] = if (localFile(id)?.isFile == true) "invalid_media" else "file_missing"
-                    status == DownloadManager.STATUS_FAILED -> errors[id] = failureReason(reason)
+                    status == DownloadManager.STATUS_FAILED -> {
+                        errors[id] = failureReason(reason)
+                        if (reason in 400..599) httpStatuses[id] = reason
+                    }
                     status == DownloadManager.STATUS_PAUSED -> errors[id] = when (reason) {
                         DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "waiting_for_wifi"
                         DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "waiting_for_network"
@@ -320,6 +350,17 @@ internal class AndroidDownloads(
                 history.getBoolean("pending:$id", false) -> "pending"
                 history.getBoolean("cancelled:$id", false) -> "cancelled"
                 else -> states[id] ?: "failed"
+            }
+            val previous = history.getString("diagnosticState:$id", null)
+            val failure = errors[id] ?: "download_missing"
+            val marker = if (state == "failed") "failed:$failure" else state
+            if (marker != previous) {
+                if (state == "failed") diagnostic(failure,
+                    if (failure in listOf("invalid_media", "file_missing")) "validation" else "download",
+                    url, httpStatuses[id])
+                else if (state == "saved" && previous?.startsWith("failed:") == true)
+                    diagnostic("recovered", "reconcile", url)
+                history.edit().putString("diagnosticState:$id", marker).commit()
             }
             buildMap {
                 put("id", id.toString())
@@ -355,7 +396,7 @@ internal class AndroidDownloads(
 
     private fun removeMetadata(edit: android.content.SharedPreferences.Editor, id: Long) {
         edit.remove(id.toString())
-        for (prefix in listOf("cancelled", "pending", "image", "title", "slot", "position", "folder", "aliases")) {
+        for (prefix in listOf("cancelled", "pending", "image", "title", "slot", "position", "folder", "aliases", "diagnosticState")) {
             edit.remove("$prefix:$id")
         }
         validated.remove(id)
@@ -440,7 +481,7 @@ internal class AndroidDownloads(
                 else packageInfo.versionCode.toString(),
             "os" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             "storageBytes" to bytes,
-            "recoveredEntries" to 0
+            "quarantinedEntries" to 0
         )
     }
 
