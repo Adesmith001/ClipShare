@@ -15,7 +15,18 @@ Uri? directTrackLink(String text) {
       : null;
 }
 
-Future<void> _downloadTrack(HttpClient client, Uri url, File file) async {
+class TrackHttpFailure implements Exception {
+  const TrackHttpFailure(this.status);
+  final int status;
+}
+
+Future<void> _downloadTrack(
+  HttpClient client,
+  Uri url,
+  File file, {
+  bool Function(Uri)? validate,
+}) async {
+  if (validate != null && !validate(url)) throw const FormatException();
   for (var redirects = 0; redirects < 5; redirects++) {
     final request = await client
         .getUrl(url)
@@ -27,12 +38,14 @@ Future<void> _downloadTrack(HttpClient client, Uri url, File file) async {
       await response.drain<void>();
       if (location == null) throw const FormatException();
       final next = directTrackLink(url.resolve(location).toString());
-      if (next == null) throw const FormatException();
+      if (next == null || (validate != null && !validate(next))) {
+        throw const FormatException();
+      }
       url = next;
       continue;
     }
     if (response.statusCode != HttpStatus.ok) {
-      throw const FormatException();
+      throw TrackHttpFailure(response.statusCode);
     }
     final sink = file.openWrite();
     try {
@@ -108,6 +121,8 @@ Future<bool> downloadAndMergeTracks(
   Uri video,
   Uri audio, {
   VoidCallback? onMerging,
+  bool Function(Uri)? validateVideo,
+  bool Function(Uri)? validateAudio,
 }) async {
   if (directTrackLink(video.toString()) == null ||
       directTrackLink(audio.toString()) == null) {
@@ -119,8 +134,8 @@ Future<bool> downloadAndMergeTracks(
     directory = await Directory.systemTemp.createTemp('clipshare-merge-');
     final videoFile = File('${directory.path}/video.mp4');
     final audioFile = File('${directory.path}/audio.m4a');
-    await _downloadTrack(client, video, videoFile);
-    await _downloadTrack(client, audio, audioFile);
+    await _downloadTrack(client, video, videoFile, validate: validateVideo);
+    await _downloadTrack(client, audio, audioFile, validate: validateAudio);
     onMerging?.call();
     return await const MethodChannel('clipshare/media_merge')
             .invokeMethod<bool>('mergeAndSave', {

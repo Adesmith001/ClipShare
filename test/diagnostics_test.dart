@@ -4,8 +4,20 @@ import 'package:clipshare/diagnostics.dart';
 import 'package:clipshare/library_help.dart';
 import 'package:clipshare/social_video.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 void main() {
+  test('YouTube stream access refusal retains the HTTP status', () {
+    final failure = youtubeManifestFailure(
+      YoutubeExplodeException('Video kQf7sUyjQ_o returned 403 (stream: 18)'),
+    );
+    expect(failure.code, 'provider_http');
+    expect(failure.status, 403);
+    expect(
+      youtubeManifestFailure(YoutubeExplodeException('unexpected')).code,
+      'provider_response',
+    );
+  });
   test('YouTube retries a successful manifest with no combined MP4', () async {
     final safe = (
       url: Uri.parse(
@@ -43,6 +55,51 @@ void main() {
         },
       ),
       throwsA(isA<ResolutionFailure>()),
+    );
+  });
+
+  test('YouTube recovers a failed lookup through one alternate manifest', () async {
+    final tracks = (
+      video: Uri.parse(
+        'https://r1.googlevideo.com/videoplayback?mime=video%2Fmp4',
+      ),
+      audio: Uri.parse(
+        'https://r1.googlevideo.com/videoplayback?mime=audio%2Fmp4',
+      ),
+    );
+    var alternateCalls = 0;
+    expect(
+      await resolveYouTubeTracks(
+        () async => throw VideoUnplayableException('unavailable'),
+        () async {
+          alternateCalls++;
+          return tracks;
+        },
+      ),
+      tracks,
+    );
+    expect(alternateCalls, 1);
+    expect(isYouTubeTrack(tracks.video, 'video/mp4'), isTrue);
+    expect(isYouTubeTrack(tracks.audio, 'audio/mp4'), isTrue);
+    expect(
+      isYouTubeTrack(
+        Uri.parse(
+          'https://r1.googlevideo.com.evil.test/videoplayback?mime=audio%2Fmp4',
+        ),
+        'audio/mp4',
+      ),
+      isFalse,
+    );
+    await expectLater(
+      resolveYouTubeTracks(
+        () async => throw YoutubeExplodeException(
+          'Video kQf7sUyjQ_o returned 403 (stream: 18)',
+        ),
+        () async {
+          fail('A denied request must not change clients');
+        },
+      ),
+      throwsA(isA<YoutubeExplodeException>()),
     );
   });
 

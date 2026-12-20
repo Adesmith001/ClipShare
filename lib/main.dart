@@ -416,7 +416,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       final resolved = isDirectImage(url) || isDirectVideo(url)
           ? (
               source: url,
-              items: [(url: url, slot: 0, position: null)],
+              items: [(url: url, slot: 0, position: null, audio: null)],
               title: null,
             )
           : await widget.resolveMedia(url);
@@ -446,6 +446,48 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ? null
           : parent['folder'] as String? ?? '';
       for (final item in items) {
+        if (item.audio != null) {
+          Future<bool> save(MediaItem tracks) => downloadAndMergeTracks(
+            tracks.url,
+            tracks.audio!,
+            validateVideo: (url) => isYouTubeTrack(url, 'video/mp4'),
+            validateAudio: (url) => isYouTubeTrack(url, 'audio/mp4'),
+          );
+          bool saved;
+          try {
+            saved = await save(item);
+          } on TrackHttpFailure catch (error) {
+            if (error.status != 403) rethrow;
+            final expires = int.tryParse(
+              item.url.queryParameters['expire'] ?? '',
+            );
+            final audioExpires = int.tryParse(
+              item.audio!.queryParameters['expire'] ?? '',
+            );
+            final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+            if ((expires == null || expires > now) &&
+                (audioExpires == null || audioExpires > now)) {
+              rethrow;
+            }
+            final refreshed = await widget.resolveMedia(url);
+            final replacement = refreshed.items.single;
+            if (replacement.audio == null) rethrow;
+            saved = await save(replacement);
+          }
+          if (!saved) {
+            throw const ResolutionFailure('download', 'invalid_media');
+          }
+          if (!mounted) return false;
+          if (parent != null) {
+            await _channel.invokeMethod<bool>('delete', parent['id']);
+          }
+          _link.clear();
+          if (!quiet) {
+            _showMessage('Combined video saved to Gallery or Photos.');
+          }
+          if (refresh) await _refreshSharedLinks();
+          return true;
+        }
         final old = _sharedLinks
             .where(
               (entry) =>
@@ -505,6 +547,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       if (refresh) await _refreshSharedLinks();
       return failed == 0 && queued > 0;
+    } on TrackHttpFailure catch (error) {
+      await _recordError(
+        'provider_http',
+        quiet: quiet,
+        url: url,
+        stage: 'download',
+        status: error.status,
+        message: 'YouTube returned HTTP ${error.status}.',
+      );
     } on ResolutionFailure catch (error) {
       final provider = diagnosticProvider(url);
       final message = switch (error.code) {
@@ -512,6 +563,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           'No combined audio/video MP4 is available for this video.',
         'unsafe_stream' =>
           'The available MP4 streams did not pass the media URL checks.',
+        'provider_http' when provider == 'youtube' && error.status == 403 =>
+          'YouTube declined the download for this video (HTTP 403).',
         'provider_http' =>
           'The provider returned HTTP ${error.status}. Try again later.',
         'rate_limited' =>
@@ -519,6 +572,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         'provider_empty' =>
           'The provider did not return supported media for this post.',
         'provider_response' => 'The provider returned an unreadable response.',
+        'unavailable' => 'The provider did not make this media available.',
         _ => 'The provider could not resolve this media.',
       };
       await _recordError(

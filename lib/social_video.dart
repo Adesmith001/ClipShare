@@ -35,7 +35,7 @@ Uri? extractMediaLink(String text) {
   return null;
 }
 
-typedef MediaItem = ({Uri url, int slot, String? position});
+typedef MediaItem = ({Uri url, int slot, String? position, Uri? audio});
 typedef ResolvedMedia = ({Uri source, List<MediaItem> items, String? title});
 
 class InstagramSignInRequired implements Exception {
@@ -46,7 +46,9 @@ class TikTokResolverUnavailable implements Exception {
   const TikTokResolverUnavailable();
 }
 
-List<MediaItem> _single(Uri url) => [(url: url, slot: 0, position: null)];
+List<MediaItem> _single(Uri url) => [
+  (url: url, slot: 0, position: null, audio: null),
+];
 
 final _pinPath = RegExp(r'^/pin/(?:[\w-]+--)?([0-9]+)/?$');
 final _postPath = RegExp(r'^/(?:i/web|[^/]+)/status/([0-9]+)(?:/|$)');
@@ -389,18 +391,21 @@ Future<ResolvedMedia> _resolveTikTok(HttpClient client, Uri url) async {
 
 typedef YouTubeCandidate = ({Uri url, String container, int bitrate});
 
+bool isYouTubeTrack(Uri url, String mime) =>
+    isHttpsLink(url) &&
+    url.port == 443 &&
+    url.host.endsWith('.googlevideo.com') &&
+    url.path == '/videoplayback' &&
+    url.queryParametersAll['mime']?.length == 1 &&
+    url.queryParameters['mime'] == mime;
+
 /// Select only a provider-declared combined MP4 on the existing trusted CDN.
 YouTubeCandidate? selectYouTubeCandidate(
   Iterable<YouTubeCandidate> candidates,
 ) {
   final valid = candidates.where((stream) {
     final url = stream.url;
-    return stream.container == 'mp4' &&
-        isHttpsLink(url) &&
-        url.host.endsWith('.googlevideo.com') &&
-        url.path == '/videoplayback' &&
-        url.queryParametersAll['mime']?.length == 1 &&
-        url.queryParameters['mime'] == 'video/mp4';
+    return stream.container == 'mp4' && isYouTubeTrack(url, 'video/mp4');
   });
   if (valid.isEmpty) return null;
   return valid.reduce((a, b) => a.bitrate >= b.bitrate ? a : b);
@@ -498,25 +503,56 @@ Future<ResolvedMedia> _resolveYouTube(String id) async {
   if (blenderCopy != null) return _resolveBlenderCopy(id, blenderCopy);
   final youtube = YoutubeExplode();
   try {
-    List<YouTubeCandidate> candidates(StreamManifest manifest) => [
-      for (final stream in manifest.muxed)
-        (
-          url: stream.url,
-          container: stream.container.name,
-          bitrate: stream.bitrate.bitsPerSecond,
-        ),
-    ];
-    final best = await resolveYouTubeCandidate(
-      () async => candidates(
-        await youtube.videos.streams
-            .getManifest(id)
-            .timeout(const Duration(seconds: 25)),
-      ),
-      () async => candidates(
-        await youtube.videos.streams
-            .getManifest(id, ytClients: [YoutubeApiClient.tv])
-            .timeout(const Duration(seconds: 15)),
-      ),
+    Future<({Uri video, Uri? audio})?> lookup(
+      List<YoutubeApiClient>? clients,
+    ) async {
+      final manifest = await youtube.videos.streams
+          .getManifest(id, ytClients: clients)
+          .timeout(const Duration(seconds: 25));
+      final combined = selectYouTubeCandidate([
+        for (final stream in manifest.muxed)
+          (
+            url: stream.url,
+            container: stream.container.name,
+            bitrate: stream.bitrate.bitsPerSecond,
+          ),
+      ]);
+      if (combined != null) return (video: combined.url, audio: null);
+      final videos =
+          manifest.videoOnly
+              .where(
+                (stream) =>
+                    stream.container.name == 'mp4' &&
+                    stream.videoCodec.startsWith('avc1') &&
+                    isYouTubeTrack(stream.url, 'video/mp4'),
+              )
+              .toList()
+            ..sort(
+              (a, b) =>
+                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+            );
+      final audios =
+          manifest.audioOnly
+              .where(
+                (stream) =>
+                    stream.container.name == 'mp4' &&
+                    stream.audioCodec.startsWith('mp4a') &&
+                    isYouTubeTrack(stream.url, 'audio/mp4'),
+              )
+              .toList()
+            ..sort(
+              (a, b) =>
+                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+            );
+      if (videos.isNotEmpty && audios.isNotEmpty) {
+        return (video: videos.first.url, audio: audios.first.url);
+      }
+      return null;
+    }
+
+    final best = await resolveYouTubeTracks(
+      () => lookup(null),
+      () => lookup([YoutubeApiClient.tv]),
     );
     String? title;
     try {
@@ -529,20 +565,60 @@ Future<ResolvedMedia> _resolveYouTube(String id) async {
     }
     return (
       source: Uri.https('www.youtube.com', '/watch', {'v': id}),
-      items: _single(best.url),
+      items: [(url: best.video, slot: 0, position: null, audio: best.audio)],
       title: title,
     );
-  } on VideoUnavailableException {
-    throw const ResolutionFailure('resolution', 'unavailable');
-  } on VideoUnplayableException {
-    throw const ResolutionFailure('resolution', 'unavailable');
-  } on RequestLimitExceededException {
-    throw const ResolutionFailure('resolution', 'rate_limited');
-  } on YoutubeExplodeException {
-    throw const ResolutionFailure('resolution', 'provider_response');
+  } on YoutubeExplodeException catch (error) {
+    throw youtubeManifestFailure(error);
   } finally {
     youtube.close();
   }
+}
+
+typedef YouTubeTracks = ({Uri video, Uri? audio});
+
+Future<YouTubeTracks> resolveYouTubeTracks(
+  Future<YouTubeTracks?> Function() primary,
+  Future<YouTubeTracks?> Function() alternate,
+) async {
+  try {
+    final tracks = await primary();
+    if (tracks != null) return tracks;
+  } on YoutubeExplodeException catch (error) {
+    final failure = youtubeManifestFailure(error);
+    // A different manifest may be available when the initial client cannot
+    // resolve the video. Preserve explicit rate limits and access refusals.
+    if (error is VideoRequiresPurchaseException) rethrow;
+    if (failure.status == 403) {
+      // Re-resolve once using the same client to discard stale signed URLs.
+      final tracks = await primary();
+      if (tracks != null) return tracks;
+      rethrow;
+    }
+    if (failure.code != 'unavailable' && failure.code != 'provider_response') {
+      rethrow;
+    }
+  }
+  final tracks = await alternate();
+  if (tracks == null) {
+    throw const ResolutionFailure('stream_selection', 'no_combined_stream');
+  }
+  return tracks;
+}
+
+ResolutionFailure youtubeManifestFailure(YoutubeExplodeException error) {
+  if (error is VideoUnplayableException) {
+    return const ResolutionFailure('resolution', 'unavailable');
+  }
+  if (error is RequestLimitExceededException) {
+    return const ResolutionFailure('resolution', 'rate_limited');
+  }
+  // The library exposes the stream probe's HTTP status only in this message.
+  if (RegExp(r'^Video [\w-]{11} returned 403 \(stream: \d+\)$')
+      .hasMatch(error.message)) {
+    return const ResolutionFailure('resolution', 'provider_http', status: 403);
+  }
+  return const ResolutionFailure('resolution', 'provider_response');
 }
 
 Future<Object?> _requestJson(
@@ -643,7 +719,12 @@ List<MediaItem> _threadsItems(Object? post) {
       for (final (index, slide) in slides.indexed)
         if ((_instagramVideo(slide) ?? _instagramPhoto(slide))
             case final Uri url)
-          (url: url, slot: index, position: '${index + 1}/${slides.length}'),
+          (
+            url: url,
+            slot: index,
+            position: '${index + 1}/${slides.length}',
+            audio: null,
+          ),
     ];
   }
   final media = _instagramVideo(post) ?? _instagramPhoto(post);
@@ -663,7 +744,12 @@ List<MediaItem> _instagramItems(Object? post) {
   return [
     for (final (index, slide) in slides.indexed)
       if ((_instagramVideo(slide) ?? _instagramPhoto(slide)) case final Uri url)
-        (url: url, slot: index, position: '${index + 1}/${slides.length}'),
+        (
+          url: url,
+          slot: index,
+          position: '${index + 1}/${slides.length}',
+          audio: null,
+        ),
   ];
 }
 
@@ -768,6 +854,7 @@ List<MediaItem> xMedia(Object? post) {
           url: url,
           slot: index == legacy ? 0 : index + 1,
           position: urls.length > 1 ? '${index + 1}/${urls.length}' : null,
+          audio: null,
         ),
   ];
 }

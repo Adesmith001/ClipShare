@@ -335,6 +335,7 @@ void main() {
                   url: Uri.parse('https://v19.tiktokcdn-us.com/video/clip/'),
                   slot: 0,
                   position: null,
+                  audio: null,
                 ),
               ],
               title: 'A TikTok clip',

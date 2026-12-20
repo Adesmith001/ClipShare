@@ -67,6 +67,7 @@ void main() {
                     url: Uri.parse('https://example.com/video.mp4'),
                     slot: 0,
                     position: null,
+                    audio: null,
                   ),
                 ],
                 title: 'Test video',
