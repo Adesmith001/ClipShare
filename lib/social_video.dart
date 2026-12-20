@@ -674,4 +674,3 @@ Uri? pinterestMp4(Object? json) {
 }
 
 Object? _field(Object? value, String key) => value is Map ? value[key] : null;
-
