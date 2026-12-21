@@ -190,22 +190,18 @@ void main() {
   test('an unplayable response falls through to the next client', () async {
     final profiles = youTubeProfiles.take(2).toList();
     final fetched = <String>[];
-    final tracks = await resolveYouTubeWithProfiles(
-      profiles,
-      (profile) async {
-        fetched.add(profile.clientName);
-        if (profile.clientName == 'VISIONOS') {
-          return {
-            'playabilityStatus': {
-              'status': 'LOGIN_REQUIRED',
-              'reason': 'Sign in to confirm you are not a bot',
-            },
-          };
-        }
-        return playableResponse(profile.clientName);
-      },
-      (url, mime, userAgent) async => true,
-    );
+    final tracks = await resolveYouTubeWithProfiles(profiles, (profile) async {
+      fetched.add(profile.clientName);
+      if (profile.clientName == 'VISIONOS') {
+        return {
+          'playabilityStatus': {
+            'status': 'LOGIN_REQUIRED',
+            'reason': 'Sign in to confirm you are not a bot',
+          },
+        };
+      }
+      return playableResponse(profile.clientName);
+    }, (url, mime, userAgent) async => true);
     expect(fetched, ['VISIONOS', 'TVHTML5']);
     expect(tracks.video.queryParameters['c'], 'TVHTML5');
   });

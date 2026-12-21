@@ -40,8 +40,8 @@ Uri? extractMediaLink(String text) {
         .replaceFirst(RegExp(r'^[.,;:!?(\[{\x22\x27]+'), '')
         .replaceFirst(RegExp(r'[.,!?)\]}\x22\x27]+$'), '');
     if (!token.contains('.')) continue;
-    final candidate = RegExp(r'^https?://', caseSensitive: false)
-        .hasMatch(token)
+    final candidate =
+        RegExp(r'^https?://', caseSensitive: false).hasMatch(token)
         ? token
         : 'https://$token';
     final url = Uri.tryParse(candidate)?.replace(scheme: 'https');
@@ -1013,7 +1013,7 @@ Future<ResolvedMedia> _resolveThreadsPost(HttpClient client, Uri url) async {
   for (final userAgent in const [
     'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-    '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+        '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
   ]) {
     final ({Uri source, String html}) page;
     try {
@@ -1202,9 +1202,8 @@ Uri? _threadsCdnMedia(String html) {
   for (final match in RegExp(
     r'''https://[^\s"'<>\\]+''',
   ).allMatches(unescaped)) {
-    final raw = _htmlUnescape(
-      match.group(0)!,
-    ).replaceFirst(RegExp(r'[.,;:]+$'), '');
+    final raw = _htmlUnescape(match.group(0)!)
+        .replaceFirst(RegExp(r'[.,;:]+$'), '');
     final url = Uri.tryParse(raw);
     if (url != null && _isThreadsMediaUrl(url) && isDirectVideo(url)) {
       return url;
