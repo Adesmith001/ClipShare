@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clipshare/diagnostics.dart';
 import 'package:clipshare/social_video.dart';
 
 /// Temporary live diagnostic (not shipped): for each test video and each
@@ -149,16 +150,17 @@ Future<(int, Object?)> _fetchPlayer(
   if (visitorData != null) {
     request.headers.set('X-Goog-Visitor-Id', visitorData);
   }
+  final clientContext = <String, Object?>{
+    'hl': 'en',
+    ...profile.extra,
+    'clientName': profile.clientName,
+    'clientVersion': profile.clientVersion,
+    'userAgent': profile.userAgent,
+    if (visitorData != null) 'visitorData': visitorData,
+  };
   final body = {
     'context': {
-      'client': {
-        'hl': 'en',
-        ...profile.extra,
-        'clientName': profile.clientName,
-        'clientVersion': profile.clientVersion,
-        'userAgent': profile.userAgent,
-        ?visitorData,
-      },
+      'client': clientContext,
       'user': {'lockedSafetyMode': false},
       'request': {'useSsl': true},
     },
