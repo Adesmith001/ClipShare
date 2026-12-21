@@ -266,7 +266,7 @@ internal class AndroidDownloads(
                     history.getString("folder:$it", "")?.takeIf { name -> name.isNotEmpty() }
                 } ?: (sameSource.firstOrNull { !(it["folder"] as String).isEmpty() }?.get("folder") as String?) ?: ""
             }
-            val directory = File(context.getExternalFilesDir(directory(null)) ?: return@synchronized false)
+            val directory = context.getExternalFilesDir(directory(null)) ?: return@synchronized false
             if (!directory.isDirectory && !directory.mkdirs()) return@synchronized false
             val destination = File(directory, "${UUID.randomUUID()}.mp4")
             try {
