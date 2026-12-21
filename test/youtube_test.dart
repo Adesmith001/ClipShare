@@ -187,6 +187,27 @@ void main() {
     expect(tracks.video.queryParameters['c'], 'TVHTML5');
   });
 
+  test('TVHTML5 warm-up refusals are retried before giving up', () async {
+    final waits = <Duration>[];
+    var probes = 0;
+    final tracks = await resolveYouTubeWithProfiles(
+      [youTubeProfiles[1]],
+      (profile) async => playableResponse(profile.clientName),
+      (url, mime, userAgent) async {
+        probes++;
+        // TVHTML5 stream URLs refuse requests for the first seconds
+        // after issuance, then start answering.
+        return probes >= 3;
+      },
+      wait: (delay) async {
+        waits.add(delay);
+      },
+    );
+    expect(waits, [const Duration(seconds: 4), const Duration(seconds: 8)]);
+    expect(tracks.audio, isNull);
+    expect(tracks.video.queryParameters['c'], 'TVHTML5');
+  });
+
   test('an unplayable response falls through to the next client', () async {
     final profiles = youTubeProfiles.take(2).toList();
     final fetched = <String>[];
@@ -239,6 +260,7 @@ void main() {
         youTubeProfiles.take(2).toList(),
         (profile) async => playableResponse(profile.clientName),
         (url, mime, userAgent) async => false,
+        wait: (_) async {},
       ),
       throwsA(
         isA<ResolutionFailure>()

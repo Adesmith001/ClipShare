@@ -3,6 +3,12 @@ import 'package:material_ui/material_ui.dart';
 typedef ReleaseNotes = ({String version, Map<String, String> features});
 
 const releases = <String, ReleaseNotes>{
+  '19': (
+    version: '0.2.10',
+    features: {
+      'More reliable downloads for larger videos': 'Some longer, higher-quality videos could fail to start with a provider error even though the same link played fine in a browser. ClipShare now waits briefly and retries those streams before giving up.',
+    },
+  ),
   '18': (
     version: '0.2.9',
     features: {
