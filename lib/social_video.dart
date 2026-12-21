@@ -32,8 +32,9 @@ Uri? extractMediaLink(String text) {
     if (supported(url)) return url;
   }
   // Paste buffers often carry a social link without its scheme (copied
-  // from an address bar). Re-parse those tokens with https; supported()
-  // still gates the exact host and path shapes. Links that already carry
+  // from an address bar or a share sheet). Re-parse those tokens with
+  // https; supported() still gates the exact host and path shapes.
+  // Links that already carry
   // a scheme keep the existing policy (http:// stays rejected).
   for (final match in RegExp(r'''[^\s<>"']+''').allMatches(text)) {
     final token = match
