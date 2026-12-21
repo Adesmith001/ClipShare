@@ -22,6 +22,7 @@ const diagnosticStages = {
   'validation',
   'reconcile',
   'library',
+  'profile',
 };
 const diagnosticCodes = {
   'unsupported',
@@ -60,6 +61,15 @@ const diagnosticCodes = {
   'recovered',
 };
 
+const diagnosticAgents = {
+  'VISIONOS',
+  'TVHTML5',
+  'ANDROID',
+  'IOS_PRODUCER',
+  'TVHTML5_SIMPLY',
+  'MWEB',
+};
+
 String diagnosticProvider(Uri? uri) {
   final host = uri?.host.toLowerCase() ?? '';
   bool domain(String value) => host == value || host.endsWith('.$value');
@@ -81,16 +91,19 @@ class DiagnosticEvent {
     required String code,
     required this.at,
     int? status,
+    String? agent,
   }) : provider = diagnosticProviders.contains(provider) ? provider : 'unknown',
        stage = diagnosticStages.contains(stage) ? stage : 'library',
        code = diagnosticCodes.contains(code) ? code : 'unknown',
        status = status != null && status >= 100 && status <= 599
            ? status
-           : null;
+           : null,
+       agent = diagnosticAgents.contains(agent) ? agent : null;
 
   final String provider, stage, code;
   final DateTime at;
   final int? status;
+  final String? agent;
 
   Map<String, Object> toJson() => {
     'provider': provider,
@@ -98,6 +111,7 @@ class DiagnosticEvent {
     'code': code,
     'at': at.millisecondsSinceEpoch,
     'status': ?status,
+    'agent': ?agent,
   };
 
   static DiagnosticEvent? parse(Object? value) {
@@ -119,6 +133,7 @@ class DiagnosticEvent {
         code: code as String,
         at: DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
         status: value['status'] is int ? value['status'] as int : null,
+        agent: value['agent'] is String ? value['agent'] as String : null,
       );
     } on ArgumentError {
       return null;
@@ -127,6 +142,7 @@ class DiagnosticEvent {
 
   String get description =>
       '$provider / $stage / $code'
+      '${agent == null ? '' : ' via $agent'}'
       '${status == null ? '' : ' (HTTP $status)'}';
 }
 
@@ -175,8 +191,16 @@ class DiagnosticJournal {
   }
 }
 
+typedef ProfileOutcome = ({String agent, String code, int? status});
+
 class ResolutionFailure implements Exception {
-  const ResolutionFailure(this.stage, this.code, {this.status});
+  const ResolutionFailure(
+    this.stage,
+    this.code, {
+    this.status,
+    this.profileOutcomes = const [],
+  });
   final String stage, code;
   final int? status;
+  final List<ProfileOutcome> profileOutcomes;
 }

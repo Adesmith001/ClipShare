@@ -231,6 +231,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     Uri? url,
     String stage = 'library',
     int? status,
+    String? agent,
   }) async {
     try {
       final journal = await _journal();
@@ -241,6 +242,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           code: code,
           at: DateTime.now(),
           status: status,
+          agent: agent,
         ),
       );
     } on FileSystemException {
@@ -606,6 +608,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         url: url,
         stage: error.stage,
         status: error.status,
+        profileOutcomes: error.profileOutcomes,
         message: '$provider / ${error.stage}: $message',
       );
     } on TikTokResolverUnavailable {
@@ -689,9 +692,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     Uri? url,
     String stage = 'library',
     int? status,
+    List<ProfileOutcome> profileOutcomes = const [],
   }) async {
     _lastError = code;
     await _persistDiagnostic(code, url: url, stage: stage, status: status);
+    for (final outcome in profileOutcomes) {
+      await _persistDiagnostic(
+        outcome.code,
+        url: url,
+        stage: 'profile',
+        status: outcome.status,
+        agent: outcome.agent,
+      );
+    }
     if (mounted && !quiet) {
       final provider = diagnosticProvider(url);
       final detail = message ?? downloadErrorMessage(code);
