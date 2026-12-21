@@ -1,9 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'diagnostics.dart';
-
-import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 bool isHttpsLink(Uri? url) =>
     url != null &&
@@ -32,6 +31,21 @@ Uri? extractMediaLink(String text) {
     );
     if (supported(url)) return url;
   }
+  // Paste buffers often carry a social link without its scheme (copied
+  // from an address bar or a share sheet). Re-parse those tokens with
+  // https; supported() still gates the exact host and path shapes.
+  // Links that already carry
+  // a scheme keep the existing policy (http:// stays rejected).
+  for (final match in RegExp(r'''[^\s<>"']+''').allMatches(text)) {
+    final token = match
+        .group(0)!
+        .replaceFirst(RegExp(r'^[.,;:!?(\[{\x22\x27]+'), '')
+        .replaceFirst(RegExp(r'[.,!?)\]}\x22\x27]+$'), '');
+    if (!token.contains('.')) continue;
+    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(token)) continue;
+    final url = Uri.tryParse('https://$token');
+    if (supported(url)) return url;
+  }
   return null;
 }
 
@@ -54,7 +68,9 @@ final _pinPath = RegExp(r'^/pin/(?:[\w-]+--)?([0-9]+)/?$');
 final _postPath = RegExp(r'^/(?:i/web|[^/]+)/status/([0-9]+)(?:/|$)');
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 final _instagramPath = RegExp(r'^/(?:p|reels?|tv)/([\w-]+)/?$');
-final _threadsPostPath = RegExp(r'^/(?:@[^/]+/post|t)/([\w-]+)/?$');
+final _threadsPostPath = RegExp(
+  r'^/(?:@[^/]+/post|post|t)/([\w-]+)(?:/embed)?/?$',
+);
 final _threadsSharePath = RegExp(r'^/share/([\w-]+)/?$');
 final _tiktokPath = RegExp(r'^/@[\w.-]+/video/([0-9]+)/?$');
 final _tiktokMobilePath = RegExp(r'^/v/([0-9]+)\.html/?$');
@@ -235,52 +251,8 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
         title: _title(_field(_field(post, 'caption'), 'text')),
       );
     }
-    final share = _threadsShare(url);
-    if (share != null) {
-      final source = Uri.https('www.threads.com', '/share/$share');
-      final request = await client.getUrl(source).timeout(_timeout);
-      request.followRedirects = false;
-      final response = await request.close().timeout(_timeout);
-      final location = response.headers.value(HttpHeaders.locationHeader);
-      if (response.statusCode < 300 ||
-          response.statusCode >= 400 ||
-          location == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      final target = source.resolve(location);
-      if (!isHttpsLink(target) ||
-          target.port != 443 ||
-          _threadsCode(target) == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      await response.drain<void>().timeout(_timeout);
-      url = target;
-    }
-    final threadsCode = _threadsCode(url);
-    if (threadsCode != null) {
-      final source = Uri.https('www.threads.com', url.path);
-      final html = await _requestText(
-        client,
-        source,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-          'Accept':
-              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-      );
-      final post = html == null ? null : _threadsPagePost(html, threadsCode);
-      if (post == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      final items = _threadsItems(post);
-      if (items.isEmpty) {
-        throw const ResolutionFailure('resolution', 'provider_empty');
-      }
-      return (
-        source: source,
-        items: items,
-        title: _title(_field(_field(post, 'caption'), 'text')),
-      );
+    if (_threadsShare(url) != null || _threadsCode(url) != null) {
+      return await _resolveThreadsPost(client, url);
     }
     final postId = _xPostId(url);
     if (postId != null) {
@@ -445,29 +417,6 @@ YouTubeCandidate? selectYouTubeCandidate(
   return valid.reduce((a, b) => a.bitrate >= b.bitrate ? a : b);
 }
 
-/// A successful manifest can contain only separate tracks. Try the library's
-/// ordinary alternate manifest client once, without retrying access failures.
-Future<YouTubeCandidate> resolveYouTubeCandidate(
-  Future<List<YouTubeCandidate>> Function() primary,
-  Future<List<YouTubeCandidate>> Function() alternate,
-) async {
-  var candidates = await primary();
-  var best = selectYouTubeCandidate(candidates);
-  if (best != null) return best;
-  if (candidates.any((stream) => stream.container == 'mp4')) {
-    throw const ResolutionFailure('stream_selection', 'unsafe_stream');
-  }
-  candidates = await alternate();
-  best = selectYouTubeCandidate(candidates);
-  if (best != null) return best;
-  throw ResolutionFailure(
-    'stream_selection',
-    candidates.any((stream) => stream.container == 'mp4')
-        ? 'unsafe_stream'
-        : 'no_combined_stream',
-  );
-}
-
 // These exact YouTube uploads have corresponding copies on the original
 // publisher's download-enabled PeerTube instance. Do not infer a match from
 // titles or search hits: those can refer to different videos.
@@ -532,127 +481,464 @@ Future<ResolvedMedia> _resolveBlenderCopy(String id, String uuid) async {
   }
 }
 
+typedef YouTubeTracks = ({Uri video, Uri? audio});
+
+const _visionOsUserAgent =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
+    '(KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+const _tvSamsungUserAgent =
+    'Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 '
+    '(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1';
+const _androidSdklessUserAgent =
+    'com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip';
+const _iosProducerUserAgent =
+    'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU '
+    'iOS 18_3_2 like Mac OS X;)';
+
+/// User-Agent matching the Innertube client profile named by a signed
+/// googlevideo URL's `c` parameter. YouTube answers many signed stream URLs
+/// with HTTP 403 when the request carries a different (or no) User-Agent,
+/// so resolution probes and every download leg must send the matching one.
+String? youTubeUserAgent(Uri url) {
+  if (!isHttpsLink(url) ||
+      url.port != 443 ||
+      !url.host.endsWith('.googlevideo.com') ||
+      url.path != '/videoplayback') {
+    return null;
+  }
+  return switch (url.queryParameters['c']) {
+    'VISIONOS' => _visionOsUserAgent,
+    'TVHTML5' => _tvSamsungUserAgent,
+    'ANDROID' => _androidSdklessUserAgent,
+    'IOS_PRODUCER' => _iosProducerUserAgent,
+    _ => null,
+  };
+}
+
+/// A coherent Innertube client profile. Profiles are tried in order and must
+/// not share a `clientName`: signed URLs carry only that name, so downloads
+/// derive the required User-Agent from it (see [youTubeUserAgent]).
+typedef YouTubeProfile = ({
+  String clientName,
+  String clientVersion,
+  String userAgent,
+  int headerClientName,
+  Map<String, Object?> client,
+});
+
+/// Client profiles that return plain (non-ciphered) HTTPS stream URLs and do
+/// not require a PO Token, matching yt-dlp's current defaults. The Android
+/// profile omits `androidSdkVersion`, which is what triggers PO Token
+/// enforcement (and HTTP 403 on downloads) for the regular Android client.
+const youTubeProfiles = <YouTubeProfile>[
+  (
+    clientName: 'VISIONOS',
+    clientVersion: '1.02',
+    headerClientName: 101,
+    userAgent: _visionOsUserAgent,
+    client: {
+      'deviceMake': 'Apple',
+      'deviceModel': 'RealityDevice17,1',
+      'osName': 'visionOS',
+      'osVersion': '26.5.23O471',
+      'hl': 'en',
+    },
+  ),
+  (
+    clientName: 'TVHTML5',
+    clientVersion: '5.20260707',
+    headerClientName: 7,
+    userAgent: _tvSamsungUserAgent,
+    client: {
+      'deviceMake': 'Samsung',
+      'deviceModel': 'UKS9800',
+      'osName': 'Tizen',
+      'osVersion': '2.4.0',
+      'hl': 'en',
+    },
+  ),
+  (
+    clientName: 'ANDROID',
+    clientVersion: '20.10.38',
+    headerClientName: 3,
+    userAgent: _androidSdklessUserAgent,
+    client: {
+      'osName': 'Android',
+      'osVersion': '11',
+      'hl': 'en',
+      'timeZone': 'UTC',
+      'utcOffsetMinutes': 0,
+    },
+  ),
+  (
+    clientName: 'IOS_PRODUCER',
+    clientVersion: '0.147.945',
+    headerClientName: 92,
+    userAgent: _iosProducerUserAgent,
+    client: {
+      'deviceMake': 'Apple',
+      'deviceModel': 'iPhone16,2',
+      'osName': 'iPhone',
+      'osVersion': '18.3.2.22D82',
+      'hl': 'en',
+    },
+  ),
+];
+
+/// Null when the player response is playable, otherwise a short reason.
+String? youTubePlayabilityError(Object? response) {
+  final playability = _field(response, 'playabilityStatus');
+  if (_field(playability, 'status') == 'OK') return null;
+  final reason = _field(playability, 'reason');
+  if (reason is String && reason.isNotEmpty) return reason;
+  final status = _field(playability, 'status');
+  return status is String && status.isNotEmpty ? status : 'unplayable';
+}
+
+({String mime, String codecs})? _youTubeFormatInfo(Object? format) {
+  final mimeType = _field(format, 'mimeType');
+  if (mimeType is! String) return null;
+  final parts = mimeType.split(';');
+  var codecs = '';
+  if (parts.length > 1) {
+    final match = RegExp(r'codecs="([^"]+)"')
+        .firstMatch(parts.sublist(1).join(';'));
+    codecs = match?.group(1) ?? '';
+  }
+  return (mime: parts.first.trim().toLowerCase(), codecs: codecs);
+}
+
+/// One plain-URL stream on the trusted CDN. Ciphered formats (which carry
+/// `signatureCipher` instead of `url`) are skipped: these client profiles
+/// return plain URLs, and deciphering would need a JavaScript player.
+YouTubeCandidate? _youTubeStreamCandidate(Object? format, String mime) {
+  if (_field(format, 'type') == 'FORMAT_STREAM_TYPE_OTF') return null;
+  final value = _field(format, 'url');
+  if (value is! String) return null;
+  final url = Uri.tryParse(value);
+  if (url == null || !isYouTubeTrack(url, mime)) return null;
+  final bitrate = _field(format, 'bitrate');
+  return (
+    url: url,
+    container: 'mp4',
+    bitrate: bitrate is num ? bitrate.toInt() : 0,
+  );
+}
+
+/// Combined audio+video MP4 formats (avc1 video with mp4a audio), best first.
+List<YouTubeCandidate> youTubeMuxedCandidates(Object? response) {
+  final formats = _field(_field(response, 'streamingData'), 'formats');
+  if (formats is! List) return const [];
+  final seen = <String>{};
+  final candidates = <YouTubeCandidate>[];
+  for (final format in formats) {
+    final info = _youTubeFormatInfo(format);
+    if (info == null ||
+        info.mime != 'video/mp4' ||
+        !info.codecs.contains('mp4a')) {
+      continue;
+    }
+    final candidate = _youTubeStreamCandidate(format, 'video/mp4');
+    if (candidate != null && seen.add(candidate.url.toString())) {
+      candidates.add(candidate);
+    }
+  }
+  candidates.sort((a, b) => b.bitrate.compareTo(a.bitrate));
+  return candidates;
+}
+
+/// Separate avc1 MP4 video and mp4a MP4 audio formats, best first. These are
+/// merged on-device by the existing track-merge download path.
+({List<YouTubeCandidate> videos, List<YouTubeCandidate> audios})
+youTubeAdaptiveCandidates(Object? response) {
+  final formats = _field(_field(response, 'streamingData'), 'adaptiveFormats');
+  if (formats is! List) {
+    return (videos: <YouTubeCandidate>[], audios: <YouTubeCandidate>[]);
+  }
+  final seen = <String>{};
+  final videos = <YouTubeCandidate>[];
+  final audios = <YouTubeCandidate>[];
+  for (final format in formats) {
+    final info = _youTubeFormatInfo(format);
+    if (info == null) continue;
+    final YouTubeCandidate? candidate;
+    final List<YouTubeCandidate> target;
+    if (info.mime == 'video/mp4' && info.codecs.startsWith('avc1')) {
+      candidate = _youTubeStreamCandidate(format, 'video/mp4');
+      target = videos;
+    } else if (info.mime == 'audio/mp4' && info.codecs.startsWith('mp4a')) {
+      candidate = _youTubeStreamCandidate(format, 'audio/mp4');
+      target = audios;
+    } else {
+      continue;
+    }
+    if (candidate != null && seen.add(candidate.url.toString())) {
+      target.add(candidate);
+    }
+  }
+  videos.sort((a, b) => b.bitrate.compareTo(a.bitrate));
+  audios.sort((a, b) => b.bitrate.compareTo(a.bitrate));
+  return (videos: videos, audios: audios);
+}
+
+/// Probe one candidate with a ranged GET using the profile User-Agent.
+/// Accepting only 200/206 with an MP4 `ftyp` header proves the signed URL is
+/// actually downloadable before anything is queued in the background.
+Future<bool> _probeYouTubeStream(
+  HttpClient client,
+  Uri url,
+  String mime,
+  String userAgent,
+) async {
+  try {
+    final request = await client.getUrl(url).timeout(_timeout);
+    request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1023');
+    final response = await request.close().timeout(_timeout);
+    if (response.statusCode != HttpStatus.ok &&
+        response.statusCode != HttpStatus.partialContent) {
+      await _discardHttpResponse(response);
+      return false;
+    }
+    final contentType = response.headers.contentType?.mimeType;
+    if (contentType != null && contentType != mime) {
+      await _discardHttpResponse(response);
+      return false;
+    }
+    final bytes = <int>[];
+    final iterator = StreamIterator<List<int>>(response);
+    try {
+      while (bytes.length < 8 && await iterator.moveNext().timeout(_timeout)) {
+        bytes.addAll(iterator.current);
+      }
+    } finally {
+      try {
+        await iterator.cancel();
+      } on Exception {
+        // Closing the probe connection is best effort only.
+      }
+    }
+    return bytes.length >= 8 &&
+        String.fromCharCodes(bytes.sublist(4, 8)) == 'ftyp';
+  } on Exception {
+    return false;
+  }
+}
+
+Future<void> _discardHttpResponse(HttpClientResponse response) async {
+  try {
+    await response.drain<void>().timeout(_timeout);
+  } on Exception {
+    // The connection is discarded either way.
+  }
+}
+
+/// Choose downloadable tracks from one playable player response: a probed
+/// combined MP4 when available, otherwise a probed avc1/mp4a pair.
+/// [hadCandidates] distinguishes "streams existed but were refused (403)"
+/// from "this client offered nothing usable", for the final error reported.
+Future<({YouTubeTracks? tracks, bool hadCandidates})> pickYouTubeTracks(
+  Object? response,
+  YouTubeProfile profile,
+  Future<bool> Function(Uri url, String mime, String userAgent) probe,
+) async {
+  Future<bool> safeProbe(Uri url, String mime) async {
+    try {
+      return await probe(url, mime, profile.userAgent);
+    } on Exception {
+      return false;
+    }
+  }
+
+  final muxed = youTubeMuxedCandidates(response);
+  final adaptive = youTubeAdaptiveCandidates(response);
+  final hadCandidates =
+      muxed.isNotEmpty ||
+      (adaptive.videos.isNotEmpty && adaptive.audios.isNotEmpty);
+  for (final candidate in muxed.take(3)) {
+    if (await safeProbe(candidate.url, 'video/mp4')) {
+      return (tracks: (video: candidate.url, audio: null), hadCandidates: true);
+    }
+  }
+  for (final video in adaptive.videos.take(3)) {
+    if (!await safeProbe(video.url, 'video/mp4')) continue;
+    for (final audio in adaptive.audios.take(2)) {
+      if (await safeProbe(audio.url, 'audio/mp4')) {
+        return (
+          tracks: (video: video.url, audio: audio.url),
+          hadCandidates: true,
+        );
+      }
+    }
+  }
+  return (tracks: null, hadCandidates: hadCandidates);
+}
+
+/// Try each client profile in order until one returns streams that pass the
+/// download probe. A refused (403) probe moves on to the next profile with
+/// freshly signed URLs instead of failing the whole paste.
+Future<YouTubeTracks> resolveYouTubeWithProfiles(
+  List<YouTubeProfile> profiles,
+  Future<Object?> Function(YouTubeProfile profile) fetchPlayer,
+  Future<bool> Function(Uri url, String mime, String userAgent) probe, {
+  DateTime? deadline,
+}) async {
+  ResolutionFailure? lastFailure;
+  var sawPlayable = false;
+  var sawCandidates = false;
+  for (final profile in profiles) {
+    if (deadline != null && DateTime.now().isAfter(deadline)) break;
+    final Object? response;
+    try {
+      response = await fetchPlayer(profile);
+    } on ResolutionFailure catch (error) {
+      lastFailure = error;
+      continue;
+    } on Exception {
+      continue;
+    }
+    if (youTubePlayabilityError(response) != null) continue;
+    sawPlayable = true;
+    final pick = await pickYouTubeTracks(response, profile, probe);
+    if (pick.tracks case final tracks?) return tracks;
+    if (pick.hadCandidates) sawCandidates = true;
+  }
+  if (sawCandidates) {
+    throw const ResolutionFailure('resolution', 'provider_http', status: 403);
+  }
+  if (sawPlayable) {
+    throw const ResolutionFailure('stream_selection', 'no_combined_stream');
+  }
+  throw lastFailure ?? const ResolutionFailure('resolution', 'unavailable');
+}
+
 Future<ResolvedMedia> _resolveYouTube(String id) async {
   final blenderCopy = _blenderYouTubeCopies[id];
   if (blenderCopy != null) return _resolveBlenderCopy(id, blenderCopy);
-  final youtube = YoutubeExplode();
+  final client = HttpClient()..connectionTimeout = _timeout;
   try {
-    Future<({Uri video, Uri? audio})?> lookup(
-      List<YoutubeApiClient>? clients,
-    ) async {
-      final manifest = await youtube.videos.streams
-          .getManifest(id, ytClients: clients)
-          .timeout(const Duration(seconds: 25));
-      final combined = selectYouTubeCandidate([
-        for (final stream in manifest.muxed)
-          (
-            url: stream.url,
-            container: stream.container.name,
-            bitrate: stream.bitrate.bitsPerSecond,
-          ),
-      ]);
-      if (combined != null) return (video: combined.url, audio: null);
-      final videos =
-          manifest.videoOnly
-              .where(
-                (stream) =>
-                    stream.container.name == 'mp4' &&
-                    stream.videoCodec.startsWith('avc1') &&
-                    isYouTubeTrack(stream.url, 'video/mp4'),
-              )
-              .toList()
-            ..sort(
-              (a, b) =>
-                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
-            );
-      final audios =
-          manifest.audioOnly
-              .where(
-                (stream) =>
-                    stream.container.name == 'mp4' &&
-                    stream.audioCodec.startsWith('mp4a') &&
-                    isYouTubeTrack(stream.url, 'audio/mp4'),
-              )
-              .toList()
-            ..sort(
-              (a, b) =>
-                  b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
-            );
-      if (videos.isNotEmpty && audios.isNotEmpty) {
-        return (video: videos.first.url, audio: audios.first.url);
+    String? visitorData;
+    var visitorFetched = false;
+    String? title;
+    Future<Object?> fetchPlayer(YouTubeProfile profile) async {
+      if (!visitorFetched) {
+        visitorFetched = true;
+        visitorData = await _fetchYouTubeVisitorData(client);
       }
-      return null;
+      final response = await _fetchYouTubePlayer(
+        client,
+        profile,
+        id,
+        visitorData,
+      );
+      if (title == null && youTubePlayabilityError(response) == null) {
+        title = _title(_field(_field(response, 'videoDetails'), 'title'));
+      }
+      return response;
     }
 
-    final best = await resolveYouTubeTracks(
-      () => lookup(null),
-      () => lookup([YoutubeApiClient.tv]),
+    final tracks = await resolveYouTubeWithProfiles(
+      youTubeProfiles,
+      fetchPlayer,
+      (url, mime, userAgent) =>
+          _probeYouTubeStream(client, url, mime, userAgent),
+      deadline: DateTime.now().add(const Duration(seconds: 55)),
     );
-    String? title;
-    try {
-      final video = await youtube.videos
-          .get(id)
-          .timeout(const Duration(seconds: 4));
-      title = _title(video.title);
-    } on Exception {
-      // Media already resolved and can still be downloaded.
-    }
     return (
       source: Uri.https('www.youtube.com', '/watch', {'v': id}),
-      items: [(url: best.video, slot: 0, position: null, audio: best.audio)],
+      items: [
+        (url: tracks.video, slot: 0, position: null, audio: tracks.audio),
+      ],
       title: title,
     );
-  } on YoutubeExplodeException catch (error) {
-    throw youtubeManifestFailure(error);
   } finally {
-    youtube.close();
+    client.close(force: true);
   }
 }
 
-typedef YouTubeTracks = ({Uri video, Uri? audio});
-
-Future<YouTubeTracks> resolveYouTubeTracks(
-  Future<YouTubeTracks?> Function() primary,
-  Future<YouTubeTracks?> Function() alternate,
+Future<Object?> _fetchYouTubePlayer(
+  HttpClient client,
+  YouTubeProfile profile,
+  String id,
+  String? visitorData,
 ) async {
-  try {
-    final tracks = await primary();
-    if (tracks != null) return tracks;
-  } on YoutubeExplodeException catch (error) {
-    final failure = youtubeManifestFailure(error);
-    // A different manifest may be available when the initial client cannot
-    // resolve the video. Preserve explicit rate limits and access refusals.
-    if (error is VideoRequiresPurchaseException) rethrow;
-    if (failure.status == 403) {
-      // Re-resolve once using the same client to discard stale signed URLs.
-      final tracks = await primary();
-      if (tracks != null) return tracks;
-      rethrow;
-    }
-    if (failure.code != 'unavailable' && failure.code != 'provider_response') {
-      rethrow;
-    }
+  final endpoint = Uri.https('www.youtube.com', '/youtubei/v1/player', {
+    'prettyPrint': 'false',
+  });
+  final request = await client.postUrl(endpoint).timeout(_timeout);
+  request.followRedirects = false;
+  request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+  request.headers.set(HttpHeaders.userAgentHeader, profile.userAgent);
+  request.headers.set('Origin', 'https://www.youtube.com');
+  request.headers.set('X-YouTube-Client-Name', '${profile.headerClientName}');
+  request.headers.set('X-YouTube-Client-Version', profile.clientVersion);
+  if (visitorData != null) {
+    request.headers.set('X-Goog-Visitor-Id', visitorData);
   }
-  final tracks = await alternate();
-  if (tracks == null) {
-    throw const ResolutionFailure('stream_selection', 'no_combined_stream');
+  final body = {
+    'context': {
+      'client': {
+        'clientName': profile.clientName,
+        'clientVersion': profile.clientVersion,
+        'userAgent': profile.userAgent,
+        'visitorData': ?visitorData,
+        ...profile.client,
+      },
+      'user': {'lockedSafetyMode': false},
+      'request': {'useSsl': true},
+    },
+    'videoId': id,
+    'playbackContext': {
+      'contentPlaybackContext': {'html5Preference': 'HTML5_PREF_WANTS'},
+    },
+    'racyCheckOk': true,
+    'contentCheckOk': true,
+  };
+  request.write(jsonEncode(body));
+  final response = await request.close().timeout(_timeout);
+  if (response.statusCode != HttpStatus.ok) {
+    final status = response.statusCode;
+    await _discardHttpResponse(response);
+    throw ResolutionFailure('resolution', 'provider_http', status: status);
   }
-  return tracks;
+  return _youTubeJsonResponse(response);
 }
 
-ResolutionFailure youtubeManifestFailure(YoutubeExplodeException error) {
-  if (error is VideoUnplayableException) {
-    return const ResolutionFailure('resolution', 'unavailable');
+Future<String?> _fetchYouTubeVisitorData(HttpClient client) async {
+  try {
+    final endpoint = Uri.https('www.youtube.com', '/youtubei/v1/visitor_id', {
+      'prettyPrint': 'false',
+    });
+    final request = await client.postUrl(endpoint).timeout(_timeout);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+    request.headers.set(HttpHeaders.userAgentHeader, _visionOsUserAgent);
+    request.write('{}');
+    final response = await request.close().timeout(_timeout);
+    if (response.statusCode != HttpStatus.ok) {
+      await _discardHttpResponse(response);
+      return null;
+    }
+    final visitor = _field(await _youTubeJsonResponse(response), 'visitorData');
+    return visitor is String && visitor.isNotEmpty ? visitor : null;
+  } on Exception {
+    return null;
   }
-  if (error is RequestLimitExceededException) {
-    return const ResolutionFailure('resolution', 'rate_limited');
+}
+
+Future<Object?> _youTubeJsonResponse(HttpClientResponse response) async {
+  final text = StringBuffer();
+  await utf8.decoder.bind(response).timeout(_timeout).forEach((chunk) {
+    text.write(chunk);
+    if (text.length > 4 * 1024 * 1024) {
+      throw const FormatException('Provider response too large.');
+    }
+  });
+  try {
+    return jsonDecode(text.toString());
+  } on FormatException {
+    throw const ResolutionFailure('resolution', 'provider_response');
   }
-  // The library exposes the stream probe's HTTP status only in this message.
-  if (RegExp(r'^Video [\w-]{11} returned 403 \(stream: \d+\)$')
-      .hasMatch(error.message)) {
-    return const ResolutionFailure('resolution', 'provider_http', status: 403);
-  }
-  return const ResolutionFailure('resolution', 'provider_response');
 }
 
 Future<Object?> _requestJson(
@@ -706,11 +992,237 @@ Future<String?> _requestText(
   return text.toString();
 }
 
+typedef _ThreadsParsed = ({
+  bool postFound,
+  List<MediaItem> items,
+  String? title,
+});
+
+/// Resolve a Threads post from its canonical page. Short (/t/) and share
+/// links redirect there, so follow threads-host redirects first, then read
+/// the page. A crawler User-Agent is tried first (it is served the embedded
+/// post JSON), then a browser one (served unfurl metadata) when the first
+/// response carries no usable media.
+Future<ResolvedMedia> _resolveThreadsPost(HttpClient client, Uri url) async {
+  final share = _threadsShare(url);
+  final start = share != null
+      ? Uri.https('www.threads.com', '/share/$share')
+      : Uri.https('www.threads.com', url.path);
+  ResolutionFailure? lastFailure;
+  for (final userAgent in const [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+  ]) {
+    final ({Uri source, String html}) page;
+    try {
+      page = await _fetchThreadsPage(client, start, userAgent);
+    } on ResolutionFailure catch (error) {
+      lastFailure = error;
+      continue;
+    } on Exception {
+      continue;
+    }
+    final code =
+        _threadsCode(page.source) ?? _threadsCode(url) ?? _threadsShare(url);
+    final parsed = _threadsParsedHtml(page.html, code);
+    if (parsed.postFound && parsed.items.isEmpty) {
+      // A real post with no photo or video attached.
+      throw const ResolutionFailure('resolution', 'provider_empty');
+    }
+    if (parsed.items.isNotEmpty) {
+      return (
+        source: Uri.https('www.threads.com', page.source.path),
+        items: parsed.items,
+        title: parsed.title,
+      );
+    }
+  }
+  throw lastFailure ?? const ResolutionFailure('resolution', 'unavailable');
+}
+
+Future<({Uri source, String html})> _fetchThreadsPage(
+  HttpClient client,
+  Uri start,
+  String userAgent,
+) async {
+  var current = start;
+  for (var hop = 0; hop <= 5; hop++) {
+    final request = await client.getUrl(current).timeout(_timeout);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    request.headers.set(
+      HttpHeaders.acceptHeader,
+      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    );
+    final response = await request.close().timeout(_timeout);
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    if (response.statusCode >= 300 &&
+        response.statusCode < 400 &&
+        location != null) {
+      await _discardHttpResponse(response);
+      final target = current.resolve(location);
+      if (!isHttpsLink(target) || !_threadsHosts.contains(target.host)) {
+        throw const ResolutionFailure('resolution', 'unavailable');
+      }
+      current = target;
+      continue;
+    }
+    if (response.statusCode != HttpStatus.ok) {
+      final status = response.statusCode;
+      await _discardHttpResponse(response);
+      throw ResolutionFailure(
+        'resolution',
+        status == HttpStatus.notFound ? 'unavailable' : 'provider_http',
+        status: status == HttpStatus.notFound ? null : status,
+      );
+    }
+    // Post pages carry large inline payloads; the shared 4 MB cap used for
+    // API responses is too small here.
+    final text = StringBuffer();
+    await utf8.decoder.bind(response).timeout(_timeout).forEach((chunk) {
+      text.write(chunk);
+      if (text.length > 16 * 1024 * 1024) {
+        throw const FormatException('Provider response too large.');
+      }
+    });
+    return (source: current, html: text.toString());
+  }
+  throw const ResolutionFailure('resolution', 'unavailable');
+}
+
+/// Parse a Threads page in layers: the embedded post JSON first (keeps
+/// carousel order), then Open Graph/Twitter unfurl media, JSON-LD, and
+/// finally a direct CDN MP4 found in the page.
+_ThreadsParsed _threadsParsedHtml(String html, String? code) {
+  final post = code == null ? null : _threadsPagePost(html, code);
+  if (post != null) {
+    return (
+      postFound: true,
+      items: _threadsItems(post),
+      title: _title(_field(_field(post, 'caption'), 'text')),
+    );
+  }
+  final meta = _threadsMetaTags(html);
+  final title = _title(meta['og:title'] ?? meta['twitter:title']);
+  final media =
+      _threadsMetaUrl(meta, 'og:video') ??
+      _threadsMetaUrl(meta, 'og:video:url') ??
+      _threadsMetaUrl(meta, 'og:video:secure_url') ??
+      _threadsMetaUrl(meta, 'twitter:player:stream') ??
+      _threadsMetaUrl(meta, 'og:image') ??
+      _threadsMetaUrl(meta, 'twitter:image') ??
+      _threadsJsonLdMedia(html) ??
+      _threadsCdnMedia(html);
+  return (
+    postFound: false,
+    items: media == null ? const [] : _single(media),
+    title: title,
+  );
+}
+
+Map<String, String> _threadsMetaTags(String html) {
+  final tags = <String, String>{};
+  for (final match in RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final tag = match.group(0)!;
+    final key = RegExp(
+      r'''(?:property|name)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1)?.toLowerCase();
+    final content = RegExp(
+      r'''content\s*=\s*["']([^"']*)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1);
+    if (key != null && content != null && content.isNotEmpty) {
+      tags[key] = _htmlUnescape(content);
+    }
+  }
+  return tags;
+}
+
+bool _isThreadsMediaUrl(Uri? url) =>
+    url != null &&
+    isHttpsLink(url) &&
+    _instagramCdn(url) &&
+    (isDirectVideo(url) ||
+        isDirectImage(url) ||
+        url.path.toLowerCase().contains('/video/'));
+
+Uri? _threadsMetaUrl(Map<String, String> tags, String key) {
+  final value = tags[key];
+  final url = value == null ? null : Uri.tryParse(value);
+  return _isThreadsMediaUrl(url) ? url : null;
+}
+
+final _jsonLdScript = RegExp(
+  r'<script\b[^>]*\btype="application/ld\+json"[^>]*>(.*?)</script>',
+  caseSensitive: false,
+  dotAll: true,
+);
+
+Uri? _threadsJsonLdMedia(String html) {
+  for (final script in _jsonLdScript.allMatches(html)) {
+    Object? data;
+    try {
+      data = jsonDecode(script.group(1)!);
+    } on FormatException {
+      continue;
+    }
+    final url = _threadsJsonLdUrl(data, 0);
+    if (url != null) return url;
+  }
+  return null;
+}
+
+Uri? _threadsJsonLdUrl(Object? value, int depth) {
+  if (depth == 16) return null;
+  if (value is Map) {
+    final direct = _field(value, 'contentUrl');
+    final url = direct is String ? Uri.tryParse(_htmlUnescape(direct)) : null;
+    if (url != null && _isThreadsMediaUrl(url)) return url;
+    for (final child in value.values) {
+      final found = _threadsJsonLdUrl(child, depth + 1);
+      if (found != null) return found;
+    }
+  } else if (value is List) {
+    for (final child in value) {
+      final found = _threadsJsonLdUrl(child, depth + 1);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
+
+Uri? _threadsCdnMedia(String html) {
+  final unescaped = html.replaceAll(r'\/', '/');
+  for (final match in RegExp(
+    r'''https://[^\s"'<>\\]+''',
+  ).allMatches(unescaped)) {
+    final raw = _htmlUnescape(match.group(0)!)
+        .replaceFirst(RegExp(r'[.,;:]+$'), '');
+    final url = Uri.tryParse(raw);
+    if (url != null && _isThreadsMediaUrl(url) && isDirectVideo(url)) {
+      return url;
+    }
+  }
+  return null;
+}
+
+String _htmlUnescape(String value) => value
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&');
+
 Uri? instagramMp4(String html, String code) =>
     _instagramVideo(_instagramPagePost(html, code));
 
 List<MediaItem> threadsMedia(String html, String code) =>
-    _threadsItems(_threadsPagePost(html, code));
+    _threadsParsedHtml(html, code).items;
 
 Object? _threadsPagePost(String html, String code) {
   for (final script in _jsonScript.allMatches(html)) {

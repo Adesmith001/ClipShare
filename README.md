@@ -2,7 +2,7 @@
 
 # ClipShare
 
-ClipShare is a personal downloader for media shared from social apps. Version `0.2.7+16` includes automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
+ClipShare is a personal downloader for media shared from social apps. Version `0.2.8+17` includes automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
 
 ## Run the app
 
@@ -13,7 +13,7 @@ flutter pub get
 flutter run
 ```
 
-The app opens to Downloads. Paste a public Pinterest video Pin, a `pin.it` share link, an X video post, an Instagram Reel or video post, a YouTube video or Short, a public TikTok video or short share link, or a direct HTTPS MP4. ClipShare resolves Pinterest, X, Instagram, and YouTube posts on-device and chooses from the MP4 renditions each provider makes available. YouTube requires a stream with video and audio together. The palette uses deep plum (`#302435`), soft apricot (`#F5C5A5`), and warm ivory (`#FAF7F2`).
+The app opens to Downloads. Paste a public Pinterest video Pin, a `pin.it` share link, an X video post, an Instagram Reel or video post, a YouTube video or Short, a public TikTok video or short share link, or a direct HTTPS MP4. ClipShare resolves Pinterest, X, Instagram, and YouTube posts on-device and chooses from the MP4 renditions each provider makes available. For YouTube, ClipShare prefers a combined audio/video MP4 and otherwise combines separate MP4 video and audio tracks on-device. The palette uses deep plum (`#302435`), soft apricot (`#F5C5A5`), and warm ivory (`#FAF7F2`).
 
 ## Try Android sharing
 
@@ -119,7 +119,7 @@ Public X metadata can fall back to FxTwitter when the embed endpoint fails. Only
 
 For the Blender Foundation's verified Big Buck Bunny, Sintel, and Tears of Steel YouTube uploads (`YE7VzlLtp-4`, `aqz-KE-bpKQ`, `eRsGyueVLvQ`, `R6MlUcmOul8`), ClipShare retrieves a downloadable combined MP4 from the creator's official [PeerTube server](https://video.blender.org/). It checks the exact video identity and download permission. The films are Creative Commons Attribution works by the Blender Foundation. Other links are unaffected by this integration.
 
-YouTube remains limited by the upstream resolver and the availability of a combined audio/video MP4. Live checks on 20 December 2026 reproduced upstream unavailable/403 responses; build 16 does not claim a YouTube fix.
+YouTube links are resolved on-device through YouTube's player API using client profiles that return plain HTTPS MP4 streams without sign-in (build 17 replaces the previous library-based resolver). Each candidate stream is verified with a short ranged download before it is queued, and downloads send the User-Agent matching the profile that signed the URL; YouTube refuses signed URLs with HTTP 403 when these do not match. If a profile's streams are refused, ClipShare resolves the same public link again with the next profile and fresh signed URLs before reporting an error. Age-restricted, private, deleted, members-only, and consent-walled videos still cannot be downloaded this way, and YouTube can still change its undocumented player API without notice.
 
 Every push to `main` now starts `upload-testflight.yml` and `android-beta-aab.yml`. TestFlight first calls the signed Store beta build, which requires Flutter and native regression checks. The live YouTube diagnostic can be run manually with `dart run tool/verify_youtube_release.dart`. Android still produces an AAB for manual upload. The existing TestFlight upload step is retained; its optional run ID can upload an existing signed build.
 

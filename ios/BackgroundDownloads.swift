@@ -103,6 +103,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
       if SharedLinks.isTikTokLink(original) {
         request.setValue("https://www.tiktok.com/", forHTTPHeaderField: "Referer")
         request.setValue("ClipShare/0.2", forHTTPHeaderField: "User-Agent")
+      } else if let userAgent = SharedLinks.youTubeUserAgent(url) {
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
       }
       let task = session.downloadTask(with: request)
       appTasks[entry.id] = task

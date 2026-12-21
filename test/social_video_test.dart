@@ -218,6 +218,62 @@ void main() {
     expect(items.map((item) => item.position), ['1/3', '2/3', '3/3']);
   });
 
+  test('recognises Threads t and share links like Threads share buttons', () {
+    for (final text in [
+      'https://www.threads.net/t/AbC123',
+      'https://www.threads.com/t/AbC123?xmt=token',
+      'https://www.threads.com/share/AbC123',
+      'threads.com/@name/post/AbC123',
+      'www.threads.net/@name/post/AbC123',
+      'www.threads.com/@name/post/AbC123/embed',
+      'copied: threads.net/@name/post/AbC123?xmt=token. Thanks!',
+    ]) {
+      final url = extractMediaLink(text);
+      expect(url, isNotNull, reason: text);
+      expect(isSocialVideo(url), isTrue, reason: text);
+    }
+    expect(extractMediaLink('https://www.threads.com/@name'), isNull);
+    expect(extractMediaLink('http://threads.com/@name/post/AbC123'), isNull);
+    expect(
+      extractMediaLink('https://threads.com.evil.example/@a/post/AbC123'),
+      isNull,
+    );
+    expect(extractMediaLink('just some words'), isNull);
+  });
+
+  test('resolves Threads video from unfurl meta tags', () {
+    const html = '''
+      <html><head>
+        <meta property="og:title" content="A clip">
+        <meta property="og:video" content="https://scontent.cdninstagram.com/clip.mp4">
+      </head></html>
+    ''';
+    final items = threadsMedia(html, 'AbC123');
+    expect(items.map((item) => item.url.path), ['/clip.mp4']);
+  });
+
+  test('resolves Threads photo from unfurl meta tags', () {
+    const html = '''
+      <meta name="twitter:card" content="summary_large_image">
+      <meta name="twitter:image" content="https://scontent.cdninstagram.com/photo.jpg">
+    ''';
+    final items = threadsMedia(html, 'AbC123');
+    expect(items.map((item) => item.url.path), ['/photo.jpg']);
+  });
+
+  test('prefers embedded Threads JSON over unfurl meta tags', () {
+    const html = '''
+      <meta property="og:image" content="https://scontent.cdninstagram.com/og.jpg">
+      <script type="application/json">
+        {"posts":[{"code":"AbC123","media_type":1,"caption":{"text":"hi"},
+         "image_versions2":{"candidates":[
+           {"url":"https://scontent.cdninstagram.com/post.jpg"}]}}]}
+      </script>
+    ''';
+    final items = threadsMedia(html, 'AbC123');
+    expect(items.map((item) => item.url.path), ['/post.jpg']);
+  });
+
   test('selects the largest HTTPS MP4 from the Pinterest CDN', () {
     final media = pinterestMp4({
       'resource_response': {

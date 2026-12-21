@@ -83,6 +83,31 @@ enum SharedLinks {
       .queryItems?.contains { $0.name == "mime" && $0.value == "video/mp4" } == true
   }
 
+  // Signed YouTube stream URLs are refused (HTTP 403) unless the download
+  // carries the User-Agent of the client profile named by the URL's "c"
+  // parameter. Keep in sync with youTubeUserAgent in lib/social_video.dart
+  // and AndroidDownloads on Android.
+  static func youTubeUserAgent(_ url: URL) -> String? {
+    guard webURL(url) != nil, url.scheme == "https",
+          url.host?.hasSuffix(".googlevideo.com") == true,
+          url.path == "/videoplayback",
+          let client = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "c" })?.value
+    else { return nil }
+    switch client {
+    case "VISIONOS":
+      return "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    case "TVHTML5":
+      return "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+    case "ANDROID":
+      return "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+    case "IOS_PRODUCER":
+      return "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    default:
+      return nil
+    }
+  }
+
   static func tikTokVideoID(_ url: URL) -> String? {
     guard ["tiktok.com", "www.tiktok.com", "m.tiktok.com"].contains(url.host?.lowercased() ?? "") else { return nil }
     for pattern in [#"^/@[\w.-]+/video/([0-9]+)/?$"#, #"^/v/([0-9]+)\.html/?$"#] {
