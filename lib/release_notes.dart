@@ -3,6 +3,12 @@ import 'package:material_ui/material_ui.dart';
 typedef ReleaseNotes = ({String version, Map<String, String> features});
 
 const releases = <String, ReleaseNotes>{
+  '18': (
+    version: '0.2.9',
+    features: {
+      'YouTube downloads file into the YouTube folder': 'YouTube videos whose sound and picture arrive as separate tracks are combined on your phone and filed in ClipShare’s YouTube folder with your other downloads — play them there, or export to Photos whenever you like.',
+    },
+  ),
   '17': (
     version: '0.2.8',
     features: {

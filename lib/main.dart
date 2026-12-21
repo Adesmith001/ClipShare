@@ -451,11 +451,40 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           : parent['folder'] as String? ?? '';
       for (final item in items) {
         if (item.audio != null) {
+          // Combined downloads are filed in the library under their
+          // platform (e.g. YouTube) like every other download, instead of
+          // being saved straight to the system gallery/photos.
+          final platformName = mediaSource({'url': source});
+          final alreadySaved = _sharedLinks.any(
+            (entry) =>
+                entry['state'] == 'saved' &&
+                (entry['slot'] as int? ?? 0) == item.slot &&
+                keys.contains(
+                  mediaSourceKey(Uri.tryParse(entry['url'] as String? ?? '')),
+                ),
+          );
+          if (alreadySaved) {
+            if (parent != null) {
+              await _channel.invokeMethod<bool>('delete', parent['id']);
+            }
+            _link.clear();
+            if (!quiet) {
+              _showMessage('Already saved in your $platformName folder.');
+            }
+            if (refresh) await _refreshSharedLinks();
+            return true;
+          }
           Future<bool> save(MediaItem tracks) => downloadAndMergeTracks(
             tracks.url,
             tracks.audio!,
             validateVideo: (url) => isYouTubeTrack(url, 'video/mp4'),
             validateAudio: (url) => isYouTubeTrack(url, 'audio/mp4'),
+            librarySource: resolved.source,
+            librarySharedSource: url,
+            libraryTitle: resolved.title,
+            librarySlot: item.slot,
+            libraryPosition: item.position,
+            libraryFolder: resolutionFolder,
           );
           bool saved;
           try {
@@ -479,7 +508,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           }
           _link.clear();
           if (!quiet) {
-            _showMessage('Combined video saved to Gallery or Photos.');
+            _showMessage('Combined video saved to your $platformName folder.');
           }
           if (refresh) await _refreshSharedLinks();
           return true;

@@ -35,13 +35,17 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "clipshare/media_merge").setMethodCallHandler { call, result ->
-            if (call.method != "mergeAndSave") {
+            val toLibrary = call.method == "mergeAndSaveToLibrary"
+            if (call.method != "mergeAndSave" && !toLibrary) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             val video = call.argument<String>("video")?.let { java.io.File(it) }
             val audio = call.argument<String>("audio")?.let { java.io.File(it) }
-            if (video == null || audio == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val source = if (toLibrary) call.argument<String>("source")?.let(Uri::parse) else null
+            if (video == null || audio == null || (toLibrary && source == null) ||
+                (!toLibrary && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) ||
+                (toLibrary && Build.VERSION.SDK_INT < 28)) {
                 result.error("invalid_argument", null, null)
                 return@setMethodCallHandler
             }
@@ -50,8 +54,21 @@ class MainActivity : FlutterActivity() {
                 val output = java.io.File(context.cacheDir, "merge-${java.util.UUID.randomUUID()}.mp4")
                 try {
                     MediaMerge.merge(video, audio, output)
-                    MediaMerge.saveToGallery(context, output)
-                    runOnUiThread { result.success(true) }
+                    val saved = if (toLibrary) {
+                        // Filed in the in-app library (e.g. the YouTube
+                        // folder) instead of the system gallery.
+                        downloads.registerLocalVideo(
+                            output, checkNotNull(source), call.argument<String>("title"),
+                            call.argument<String>("slot")?.toIntOrNull() ?: 0,
+                            call.argument<String>("position"),
+                            call.argument<String>("sharedSource")?.let(Uri::parse),
+                            call.argument<String>("folder")
+                        )
+                    } else {
+                        MediaMerge.saveToGallery(context, output)
+                        true
+                    }
+                    runOnUiThread { result.success(saved) }
                 } catch (_: Exception) {
                     runOnUiThread { result.error("merge_failed", null, null) }
                 } finally {

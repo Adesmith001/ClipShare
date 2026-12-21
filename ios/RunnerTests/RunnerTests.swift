@@ -149,6 +149,42 @@ final class RunnerTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: try SharedLinks.file(entry.id, suffix: "jpg").path))
   }
 
+  func testMergedVideoIsFiledAsSavedAndDeduplicated() throws {
+    let bundle = Bundle(for: Self.self)
+    let fixture = try XCTUnwrap(bundle.url(forResource: "video", withExtension: "mp4"))
+    func tempCopy() throws -> URL {
+      let copy = SharedLinks.testDirectory!.appendingPathComponent(UUID().uuidString + ".mp4")
+      try FileManager.default.copyItem(at: fixture, to: copy)
+      return copy
+    }
+    let source = URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")!
+    let pending = try SharedLinks.enqueue(URL(string: "https://youtu.be/dQw4w9WgXcQ")!)
+    let first = try tempCopy()
+    XCTAssertTrue(try BackgroundDownloads.registerMergedVideo(first, source: source, title: "A film"))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+    let entries = try SharedLinks.entries()
+    let saved = try XCTUnwrap(entries.first { $0.state == .saved })
+    XCTAssertEqual(saved.url, source.absoluteString)
+    XCTAssertEqual(saved.title, "A film")
+    XCTAssertEqual(saved.slot, 0)
+    XCTAssertGreaterThan(saved.sizeBytes ?? 0, 0)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: try SharedLinks.file(saved.id, suffix: "mp4").path))
+    // The pending share row is left for the caller to delete (merge flow).
+    XCTAssertTrue(entries.contains { $0.id == pending.id && $0.state == .pending })
+    // A second merged copy for the same source+slot is a duplicate: the
+    // caller's file stays put and no new entry appears.
+    let second = try tempCopy()
+    XCTAssertTrue(try BackgroundDownloads.registerMergedVideo(
+      second, source: source, sourceAlias: URL(string: "https://youtu.be/dQw4w9WgXcQ")!))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+    XCTAssertEqual(try SharedLinks.entries().filter { $0.state == .saved }.count, 1)
+    // Unknown folders are rejected before any file is moved.
+    let third = try tempCopy()
+    XCTAssertThrowsError(try BackgroundDownloads.registerMergedVideo(
+      third, source: URL(string: "https://www.youtube.com/watch?v=other")!, folder: "Missing"))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: third.path))
+  }
+
   func testPendingAliasIsConsumedWhenResolvedMediaAlreadyExists() throws {
     let source = URL(string: "https://www.pinterest.com/pin/123/")!
     let pending = try SharedLinks.enqueue(URL(string: "https://pin.it/alias")!)

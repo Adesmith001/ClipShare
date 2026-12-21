@@ -9,7 +9,9 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Environment
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -216,6 +218,85 @@ internal class AndroidDownloads(
             queue(url, replacing, source, title, slot, position, sharedSource, folder)
         }
 
+    /**
+     * Files a locally merged video (separate audio/video tracks combined
+     * on-device) into the library. Mirrors queue() bookkeeping with a
+     * negative id that cannot collide with DownloadManager ids; the merged
+     * temp file is copied into the app Movies folder and consumed. When the
+     * same source+slot is already saved/downloading, the temp file is
+     * discarded and the call still succeeds. Pending shared-link rows are
+     * left in place (the caller deletes its pending row, as the merge flow
+     * already does), but their folder and aliases are carried forward.
+     */
+    fun registerLocalVideo(
+        file: File, source: Uri, title: String?, slot: Int, position: String?,
+        sharedSource: Uri? = null, folder: String? = null
+    ): Boolean =
+        synchronized(changeLock) {
+            require(supportedLink(source) && slot >= 0 && (sharedSource == null || supportedLink(sharedSource)))
+            if (folder != null && folder.isNotEmpty() && folders().none { it.equals(folder.trim(), true) }) {
+                return@synchronized false
+            }
+            val key = downloadKey(source)
+            val keys = setOfNotNull(key, sharedSource?.let { downloadKey(it) })
+            val rows = sourceRows()
+            val current = entries()
+            fun entryKeys(entry: Map<String, Any>): Set<String> =
+                (entry["url"] as? String)?.let {
+                    sourceKeys((entry["id"] as String).toLong(), it)
+                }.orEmpty()
+            if (current.any { entry ->
+                    (entry["slot"] as? Int ?: 0) == slot &&
+                        entry["state"] in listOf("downloading", "saved") &&
+                        entryKeys(entry).any { it in keys }
+                }) {
+                file.delete()
+                return@synchronized true
+            }
+            val pendingIds = rows.keys.filter { id ->
+                history.getBoolean("pending:$id", false) &&
+                    sourceKeys(id, rows.getValue(id)).any { it in keys }
+            }
+            val sameSource = current.filter { entryKeys(it).contains(key) }
+            val targetFolder = if (folder != null) {
+                if (folder.isEmpty()) "" else folders().singleOrNull { it.equals(folder.trim(), true) }
+                    ?: return@synchronized false
+            } else {
+                pendingIds.firstNotNullOfOrNull {
+                    history.getString("folder:$it", "")?.takeIf { name -> name.isNotEmpty() }
+                } ?: (sameSource.firstOrNull { !(it["folder"] as String).isEmpty() }?.get("folder") as String?) ?: ""
+            }
+            val directory = context.getExternalFilesDir(directory(null)) ?: return@synchronized false
+            if (!directory.isDirectory && !directory.mkdirs()) return@synchronized false
+            val destination = File(directory, "${UUID.randomUUID()}.mp4")
+            try {
+                file.inputStream().use { input ->
+                    destination.outputStream().use { output -> input.copyTo(output) }
+                }
+            } catch (error: Exception) {
+                destination.delete()
+                throw error
+            }
+            file.delete()
+            var id = -System.currentTimeMillis()
+            while (history.contains(id.toString())) id--
+            val aliases = keys + pendingIds.flatMap { sourceKeys(it, rows.getValue(it)) } +
+                sameSource.flatMap { entryKeys(it) }
+            val edit = history.edit()
+                .putString(id.toString(), source.toString())
+                .putString("local:$id", destination.absolutePath)
+                .putInt("slot:$id", slot)
+                .putStringSet("aliases:$id", aliases)
+                .putString("folder:$id", targetFolder)
+            if (title != null) edit.putString("title:$id", title)
+            if (position != null) edit.putString("position:$id", position)
+            if (!edit.commit()) {
+                destination.delete()
+                throw IOException("Could not record the merged download.")
+            }
+            true
+        }
+
     private fun queue(
         url: Uri, replacing: Long? = null, original: Uri = url, title: String? = null,
         slot: Int = 0, position: String? = null, sharedSource: Uri? = null, folder: String? = null
@@ -372,6 +453,24 @@ internal class AndroidDownloads(
                 }
             }
         }
+        for (id in sources.keys) {
+            if (history.getString("local:$id", null) == null) continue
+            val file = localFile(id)
+            when {
+                file?.isFile != true -> {
+                    states[id] = "failed"
+                    errors[id] = "file_missing"
+                }
+                !validMedia(id) -> {
+                    states[id] = "failed"
+                    errors[id] = "invalid_media"
+                }
+                else -> {
+                    states[id] = "saved"
+                    sizes[id] = file.length()
+                }
+            }
+        }
         sources.entries.sortedByDescending { if (it.key < 0) -it.key else it.key }.map { (id, url) ->
             val state = transferState?.invoke(id) ?: when {
                 history.getBoolean("pending:$id", false) -> "pending"
@@ -423,7 +522,7 @@ internal class AndroidDownloads(
 
     private fun removeMetadata(edit: android.content.SharedPreferences.Editor, id: Long) {
         edit.remove(id.toString())
-        for (prefix in listOf("cancelled", "pending", "image", "title", "slot", "position", "folder", "aliases", "diagnosticState")) {
+        for (prefix in listOf("cancelled", "pending", "image", "title", "slot", "position", "folder", "aliases", "diagnosticState", "local")) {
             edit.remove("$prefix:$id")
         }
         validated.remove(id)
@@ -485,7 +584,12 @@ internal class AndroidDownloads(
     fun delete(id: Long): Boolean = synchronized(changeLock) {
         if (!tracks(id)) return@synchronized false
         // DownloadManager owns only the app-local destinations, never Gallery exports.
-        if (id > 0) manager.remove(id)
+        // Locally merged videos are plain files in the app Movies folder.
+        if (id > 0) {
+            manager.remove(id)
+        } else {
+            localFile(id)?.delete()
+        }
         val edit = history.edit()
         removeMetadata(edit, id)
         edit.commit()
@@ -512,8 +616,28 @@ internal class AndroidDownloads(
         )
     }
 
+    private fun openDownloaded(id: Long): ParcelFileDescriptor =
+        if (id < 0) {
+            ParcelFileDescriptor.open(
+                localFile(id) ?: throw FileNotFoundException(),
+                ParcelFileDescriptor.MODE_READ_ONLY
+            )
+        } else {
+            manager.openDownloadedFile(id)
+        }
+
     private fun localFile(id: Long): File? {
-        if (id <= 0) return null
+        if (id < 0) {
+            // Locally merged videos live in the app Movies folder and are
+            // tracked by path instead of a DownloadManager id.
+            val path = history.getString("local:$id", null) ?: return null
+            val file = File(path).canonicalFile
+            if (context.getExternalFilesDirs(null).filterNotNull().none {
+                    file.path.startsWith(it.canonicalPath + java.io.File.separator)
+                }) return null
+            return file
+        }
+        if (id == 0L) return null
         return try {
             manager.query(DownloadManager.Query().setFilterById(id)).use { row ->
                 if (!row.moveToFirst()) return null
@@ -543,7 +667,7 @@ internal class AndroidDownloads(
         val destination = resolver.insert(collection, fields)
             ?: throw IOException("Could not create a Gallery entry.")
         try {
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(manager.openDownloadedFile(id)).use { input ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(openDownloaded(id)).use { input ->
                 val output = resolver.openOutputStream(destination)
                     ?: throw IOException("Could not open the Gallery entry.")
                 output.use { input.copyTo(it) }
@@ -560,8 +684,11 @@ internal class AndroidDownloads(
         }
     }
 
-    fun videoUri(id: Long): Uri? =
-        if (tracks(id) && imageType(id) == null && validMedia(id)) manager.getUriForDownloadedFile(id) else null
+    fun videoUri(id: Long): Uri? {
+        if (!tracks(id) || imageType(id) != null || !validMedia(id)) return null
+        return if (id < 0) localFile(id)?.let { Uri.fromFile(it) }
+            else manager.getUriForDownloadedFile(id)
+    }
 
     private fun imageType(id: Long): String? = history.getString("image:$id", null)
 
@@ -577,13 +704,13 @@ internal class AndroidDownloads(
 
     private fun imageBitmap(id: Long, image: String, size: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        manager.openDownloadedFile(id).use { BitmapFactory.decodeFileDescriptor(it.fileDescriptor, null, bounds) }
+        openDownloaded(id).use { BitmapFactory.decodeFileDescriptor(it.fileDescriptor, null, bounds) }
         if (bounds.outMimeType != imageMime(image) || bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val options = BitmapFactory.Options().apply {
             inSampleSize = 1
             while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > size * 2) inSampleSize *= 2
         }
-        return manager.openDownloadedFile(id).use {
+        return openDownloaded(id).use {
             BitmapFactory.decodeFileDescriptor(it.fileDescriptor, null, options)
         }
     }
@@ -594,7 +721,7 @@ internal class AndroidDownloads(
             val image = imageType(id)
             val bitmap = if (image != null) imageBitmap(id, image, size) else {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
-                manager.openDownloadedFile(id).use { file ->
+                openDownloaded(id).use { file ->
                     val retriever = MediaMetadataRetriever()
                     try {
                         retriever.setDataSource(file.fileDescriptor)
@@ -627,7 +754,7 @@ internal class AndroidDownloads(
                 bitmap.recycle()
                 return true
             }
-            manager.openDownloadedFile(id).use { file ->
+            openDownloaded(id).use { file ->
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(file.fileDescriptor)

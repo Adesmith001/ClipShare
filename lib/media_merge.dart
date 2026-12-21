@@ -131,6 +131,15 @@ Future<bool> downloadAndMergeTracks(
   VoidCallback? onMerging,
   bool Function(Uri)? validateVideo,
   bool Function(Uri)? validateAudio,
+  // When [librarySource] is set, the merged video is filed in the in-app
+  // library under that source (e.g. the YouTube folder) instead of being
+  // saved straight to the system gallery/photos.
+  Uri? librarySource,
+  Uri? librarySharedSource,
+  String? libraryTitle,
+  int? librarySlot,
+  String? libraryPosition,
+  String? libraryFolder,
 }) async {
   if (directTrackLink(video.toString()) == null ||
       directTrackLink(audio.toString()) == null) {
@@ -145,11 +154,23 @@ Future<bool> downloadAndMergeTracks(
     await _downloadTrack(client, video, videoFile, validate: validateVideo);
     await _downloadTrack(client, audio, audioFile, validate: validateAudio);
     onMerging?.call();
+    final toLibrary = librarySource != null;
     return await const MethodChannel('clipshare/media_merge')
-            .invokeMethod<bool>('mergeAndSave', {
-              'video': videoFile.path,
-              'audio': audioFile.path,
-            }) ==
+            .invokeMethod<bool>(
+              toLibrary ? 'mergeAndSaveToLibrary' : 'mergeAndSave',
+              {
+                'video': videoFile.path,
+                'audio': audioFile.path,
+                if (toLibrary) ...{
+                  'source': librarySource.toString(),
+                  'sharedSource': ?librarySharedSource?.toString(),
+                  'title': ?libraryTitle,
+                  'slot': ?librarySlot?.toString(),
+                  'position': ?libraryPosition,
+                  'folder': ?libraryFolder,
+                },
+              },
+            ) ==
         true;
   } finally {
     client.close(force: true);
