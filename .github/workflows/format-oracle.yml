@@ -1,0 +1,25 @@
+name: Format oracle (temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Format lib and test, then show the diff
+        run: |
+          flutter pub get --enforce-lockfile
+          dart format lib test
+          echo "===== FORMAT DIFF START ====="
+          git diff
+          echo "===== FORMAT DIFF END ====="

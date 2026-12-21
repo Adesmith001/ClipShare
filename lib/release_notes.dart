@@ -7,6 +7,7 @@ const releases = <String, ReleaseNotes>{
     version: '0.2.8',
     features: {
       'More reliable YouTube downloads': 'Paste a public YouTube link to download matching MP4 audio and video. ClipShare now talks to YouTube directly with several supported client profiles and keeps trying the next one when YouTube refuses a stream.',
+      'Threads links download more reliably': 'Short Threads links and post share links now resolve to the original post, and links pasted without https:// are accepted too.',
     },
   ),
   '16': (

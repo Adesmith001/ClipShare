@@ -31,6 +31,22 @@ Uri? extractMediaLink(String text) {
     );
     if (supported(url)) return url;
   }
+  // Paste buffers often carry a social link without its scheme (copied from
+  // an address bar) or over http. Re-parse those tokens with https;
+  // supported() still gates the exact host and path shapes.
+  for (final match in RegExp(r'''[^\s<>"']+''').allMatches(text)) {
+    final token = match
+        .group(0)!
+        .replaceFirst(RegExp(r'^[.,;:!?(\[{\x22\x27]+'), '')
+        .replaceFirst(RegExp(r'[.,!?)\]}\x22\x27]+$'), '');
+    if (!token.contains('.')) continue;
+    final candidate = RegExp(r'^https?://', caseSensitive: false)
+        .hasMatch(token)
+        ? token
+        : 'https://$token';
+    final url = Uri.tryParse(candidate)?.replace(scheme: 'https');
+    if (supported(url)) return url;
+  }
   return null;
 }
 
@@ -53,7 +69,9 @@ final _pinPath = RegExp(r'^/pin/(?:[\w-]+--)?([0-9]+)/?$');
 final _postPath = RegExp(r'^/(?:i/web|[^/]+)/status/([0-9]+)(?:/|$)');
 final _videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
 final _instagramPath = RegExp(r'^/(?:p|reels?|tv)/([\w-]+)/?$');
-final _threadsPostPath = RegExp(r'^/(?:@[^/]+/post|t)/([\w-]+)/?$');
+final _threadsPostPath = RegExp(
+  r'^/(?:@[^/]+/post|post|t)/([\w-]+)(?:/embed)?/?$',
+);
 final _threadsSharePath = RegExp(r'^/share/([\w-]+)/?$');
 final _tiktokPath = RegExp(r'^/@[\w.-]+/video/([0-9]+)/?$');
 final _tiktokMobilePath = RegExp(r'^/v/([0-9]+)\.html/?$');
@@ -234,52 +252,8 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
         title: _title(_field(_field(post, 'caption'), 'text')),
       );
     }
-    final share = _threadsShare(url);
-    if (share != null) {
-      final source = Uri.https('www.threads.com', '/share/$share');
-      final request = await client.getUrl(source).timeout(_timeout);
-      request.followRedirects = false;
-      final response = await request.close().timeout(_timeout);
-      final location = response.headers.value(HttpHeaders.locationHeader);
-      if (response.statusCode < 300 ||
-          response.statusCode >= 400 ||
-          location == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      final target = source.resolve(location);
-      if (!isHttpsLink(target) ||
-          target.port != 443 ||
-          _threadsCode(target) == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      await response.drain<void>().timeout(_timeout);
-      url = target;
-    }
-    final threadsCode = _threadsCode(url);
-    if (threadsCode != null) {
-      final source = Uri.https('www.threads.com', url.path);
-      final html = await _requestText(
-        client,
-        source,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-          'Accept':
-              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
-      );
-      final post = html == null ? null : _threadsPagePost(html, threadsCode);
-      if (post == null) {
-        throw const ResolutionFailure('resolution', 'unavailable');
-      }
-      final items = _threadsItems(post);
-      if (items.isEmpty) {
-        throw const ResolutionFailure('resolution', 'provider_empty');
-      }
-      return (
-        source: source,
-        items: items,
-        title: _title(_field(_field(post, 'caption'), 'text')),
-      );
+    if (_threadsShare(url) != null || _threadsCode(url) != null) {
+      return _resolveThreadsPost(client, url);
     }
     final postId = _xPostId(url);
     if (postId != null) {
@@ -724,12 +698,12 @@ Future<bool> _probeYouTubeStream(
     final response = await request.close().timeout(_timeout);
     if (response.statusCode != HttpStatus.ok &&
         response.statusCode != HttpStatus.partialContent) {
-      await _discardYouTubeResponse(response);
+      await _discardHttpResponse(response);
       return false;
     }
     final contentType = response.headers.contentType?.mimeType;
     if (contentType != null && contentType != mime) {
-      await _discardYouTubeResponse(response);
+      await _discardHttpResponse(response);
       return false;
     }
     final bytes = <int>[];
@@ -752,7 +726,7 @@ Future<bool> _probeYouTubeStream(
   }
 }
 
-Future<void> _discardYouTubeResponse(HttpClientResponse response) async {
+Future<void> _discardHttpResponse(HttpClientResponse response) async {
   try {
     await response.drain<void>().timeout(_timeout);
   } on Exception {
@@ -925,7 +899,7 @@ Future<Object?> _fetchYouTubePlayer(
   final response = await request.close().timeout(_timeout);
   if (response.statusCode != HttpStatus.ok) {
     final status = response.statusCode;
-    await _discardYouTubeResponse(response);
+    await _discardHttpResponse(response);
     throw ResolutionFailure('resolution', 'provider_http', status: status);
   }
   return _youTubeJsonResponse(response);
@@ -943,7 +917,7 @@ Future<String?> _fetchYouTubeVisitorData(HttpClient client) async {
     request.write('{}');
     final response = await request.close().timeout(_timeout);
     if (response.statusCode != HttpStatus.ok) {
-      await _discardYouTubeResponse(response);
+      await _discardHttpResponse(response);
       return null;
     }
     final visitor = _field(await _youTubeJsonResponse(response), 'visitorData');
@@ -1019,11 +993,238 @@ Future<String?> _requestText(
   return text.toString();
 }
 
+typedef _ThreadsParsed = ({
+  bool postFound,
+  List<MediaItem> items,
+  String? title,
+});
+
+/// Resolve a Threads post from its canonical page. Short (/t/) and share
+/// links redirect there, so follow threads-host redirects first, then read
+/// the page. A crawler User-Agent is tried first (it is served the embedded
+/// post JSON), then a browser one (served unfurl metadata) when the first
+/// response carries no usable media.
+Future<ResolvedMedia> _resolveThreadsPost(HttpClient client, Uri url) async {
+  final share = _threadsShare(url);
+  final start = share != null
+      ? Uri.https('www.threads.com', '/share/$share')
+      : Uri.https('www.threads.com', url.path);
+  ResolutionFailure? lastFailure;
+  for (final userAgent in const [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
+  ]) {
+    final ({Uri source, String html}) page;
+    try {
+      page = await _fetchThreadsPage(client, start, userAgent);
+    } on ResolutionFailure catch (error) {
+      lastFailure = error;
+      continue;
+    } on Exception {
+      continue;
+    }
+    final code =
+        _threadsCode(page.source) ?? _threadsCode(url) ?? _threadsShare(url);
+    final parsed = _threadsParsedHtml(page.html, code);
+    if (parsed.postFound && parsed.items.isEmpty) {
+      // A real post with no photo or video attached.
+      throw const ResolutionFailure('resolution', 'provider_empty');
+    }
+    if (parsed.items.isNotEmpty) {
+      return (
+        source: Uri.https('www.threads.com', page.source.path),
+        items: parsed.items,
+        title: parsed.title,
+      );
+    }
+  }
+  throw lastFailure ?? const ResolutionFailure('resolution', 'unavailable');
+}
+
+Future<({Uri source, String html})> _fetchThreadsPage(
+  HttpClient client,
+  Uri start,
+  String userAgent,
+) async {
+  var current = start;
+  for (var hop = 0; hop <= 5; hop++) {
+    final request = await client.getUrl(current).timeout(_timeout);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    request.headers.set(
+      HttpHeaders.acceptHeader,
+      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    );
+    final response = await request.close().timeout(_timeout);
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    if (response.statusCode >= 300 &&
+        response.statusCode < 400 &&
+        location != null) {
+      await _discardHttpResponse(response);
+      final target = current.resolve(location);
+      if (!isHttpsLink(target) || !_threadsHosts.contains(target.host)) {
+        throw const ResolutionFailure('resolution', 'unavailable');
+      }
+      current = target;
+      continue;
+    }
+    if (response.statusCode != HttpStatus.ok) {
+      final status = response.statusCode;
+      await _discardHttpResponse(response);
+      throw ResolutionFailure(
+        'resolution',
+        status == HttpStatus.notFound ? 'unavailable' : 'provider_http',
+        status: status == HttpStatus.notFound ? null : status,
+      );
+    }
+    // Post pages carry large inline payloads; the shared 4 MB cap used for
+    // API responses is too small here.
+    final text = StringBuffer();
+    await utf8.decoder.bind(response).timeout(_timeout).forEach((chunk) {
+      text.write(chunk);
+      if (text.length > 16 * 1024 * 1024) {
+        throw const FormatException('Provider response too large.');
+      }
+    });
+    return (source: current, html: text.toString());
+  }
+  throw const ResolutionFailure('resolution', 'unavailable');
+}
+
+/// Parse a Threads page in layers: the embedded post JSON first (keeps
+/// carousel order), then Open Graph/Twitter unfurl media, JSON-LD, and
+/// finally a direct CDN MP4 found in the page.
+_ThreadsParsed _threadsParsedHtml(String html, String? code) {
+  final post = code == null ? null : _threadsPagePost(html, code);
+  if (post != null) {
+    return (
+      postFound: true,
+      items: _threadsItems(post),
+      title: _title(_field(_field(post, 'caption'), 'text')),
+    );
+  }
+  final meta = _threadsMetaTags(html);
+  final title = _title(meta['og:title'] ?? meta['twitter:title']);
+  final media =
+      _threadsMetaUrl(meta, 'og:video') ??
+      _threadsMetaUrl(meta, 'og:video:url') ??
+      _threadsMetaUrl(meta, 'og:video:secure_url') ??
+      _threadsMetaUrl(meta, 'twitter:player:stream') ??
+      _threadsMetaUrl(meta, 'og:image') ??
+      _threadsMetaUrl(meta, 'twitter:image') ??
+      _threadsJsonLdMedia(html) ??
+      _threadsCdnMedia(html);
+  return (
+    postFound: false,
+    items: media == null ? const [] : _single(media),
+    title: title,
+  );
+}
+
+Map<String, String> _threadsMetaTags(String html) {
+  final tags = <String, String>{};
+  for (final match in RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
+    final tag = match.group(0)!;
+    final key = RegExp(
+      r'''(?:property|name)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1)?.toLowerCase();
+    final content = RegExp(
+      r'''content\s*=\s*["']([^"']*)["']''',
+      caseSensitive: false,
+    ).firstMatch(tag)?.group(1);
+    if (key != null && content != null && content.isNotEmpty) {
+      tags[key] = _htmlUnescape(content);
+    }
+  }
+  return tags;
+}
+
+bool _isThreadsMediaUrl(Uri? url) =>
+    url != null &&
+    isHttpsLink(url) &&
+    _instagramCdn(url!) &&
+    (isDirectVideo(url) ||
+        isDirectImage(url) ||
+        url.path.toLowerCase().contains('/video/'));
+
+Uri? _threadsMetaUrl(Map<String, String> tags, String key) {
+  final value = tags[key];
+  final url = value == null ? null : Uri.tryParse(value);
+  return _isThreadsMediaUrl(url) ? url : null;
+}
+
+final _jsonLdScript = RegExp(
+  r'<script\b[^>]*\btype="application/ld\+json"[^>]*>(.*?)</script>',
+  caseSensitive: false,
+  dotAll: true,
+);
+
+Uri? _threadsJsonLdMedia(String html) {
+  for (final script in _jsonLdScript.allMatches(html)) {
+    Object? data;
+    try {
+      data = jsonDecode(script.group(1)!);
+    } on FormatException {
+      continue;
+    }
+    final url = _threadsJsonLdUrl(data, 0);
+    if (url != null) return url;
+  }
+  return null;
+}
+
+Uri? _threadsJsonLdUrl(Object? value, int depth) {
+  if (depth == 16) return null;
+  if (value is Map) {
+    final direct = _field(value, 'contentUrl');
+    final url = direct is String ? Uri.tryParse(_htmlUnescape(direct)) : null;
+    if (url != null && _isThreadsMediaUrl(url)) return url;
+    for (final child in value.values) {
+      final found = _threadsJsonLdUrl(child, depth + 1);
+      if (found != null) return found;
+    }
+  } else if (value is List) {
+    for (final child in value) {
+      final found = _threadsJsonLdUrl(child, depth + 1);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
+
+Uri? _threadsCdnMedia(String html) {
+  final unescaped = html.replaceAll(r'\/', '/');
+  for (final match in RegExp(
+    r'''https://[^\s"'<>\\]+''',
+  ).allMatches(unescaped)) {
+    final raw = _htmlUnescape(
+      match.group(0)!,
+    ).replaceFirst(RegExp(r'[.,;:]+$'), '');
+    final url = Uri.tryParse(raw);
+    if (url != null && _isThreadsMediaUrl(url) && isDirectVideo(url)) {
+      return url;
+    }
+  }
+  return null;
+}
+
+String _htmlUnescape(String value) => value
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&amp;', '&');
+
 Uri? instagramMp4(String html, String code) =>
     _instagramVideo(_instagramPagePost(html, code));
 
 List<MediaItem> threadsMedia(String html, String code) =>
-    _threadsItems(_threadsPagePost(html, code));
+    _threadsParsedHtml(html, code).items;
 
 Object? _threadsPagePost(String html, String code) {
   for (final script in _jsonScript.allMatches(html)) {
