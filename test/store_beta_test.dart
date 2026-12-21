@@ -88,4 +88,61 @@ void main() {
       );
     });
   }
+
+  testWidgets('already-saved combined download is not merged again', (
+    tester,
+  ) async {
+    const source = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const channel = MethodChannel('clipshare/shared_links');
+    const mergeChannel = MethodChannel('clipshare/media_merge');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var merges = 0;
+    messenger.setMockMethodCallHandler(mergeChannel, (call) async {
+      merges++;
+      return true;
+    });
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'list') {
+        return [
+          {'id': 'yt1', 'url': source, 'state': 'saved', 'title': 'A film'},
+        ];
+      }
+      if (call.method == 'delete') return true;
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(mergeChannel, null);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DownloadsScreen(
+          resolveMedia: (url) async {
+            return (
+              source: Uri.parse(source),
+              items: [
+                (
+                  url: Uri.parse(
+                    'https://r1.googlevideo.com/videoplayback?mime=video%2Fmp4&c=VISIONOS',
+                  ),
+                  slot: 0,
+                  position: null,
+                  audio: Uri.parse(
+                    'https://r1.googlevideo.com/videoplayback?mime=audio%2Fmp4&c=VISIONOS',
+                  ),
+                ),
+              ],
+              title: 'A film',
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('mediaLink')), source);
+    await tester.tap(find.byTooltip('Add link'));
+    await tester.pumpAndSettle();
+    expect(find.text('Already saved in your YouTube folder.'), findsOneWidget);
+    expect(merges, 0);
+  });
 }

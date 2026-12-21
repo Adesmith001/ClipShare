@@ -115,6 +115,53 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
     }
   }
 
+  /// Files a locally merged video (separate audio/video tracks combined
+  /// on-device) into the library as an already-saved entry, mirroring the
+  /// dedupe/folder handling of start(). The merged file is moved into the
+  /// inbox; when the same source+slot is already downloading/saved this
+  /// returns true without registering and leaves the caller's file in
+  /// place. Pending rows are left for the caller to delete, as the merge
+  /// flow already does, but their folder and aliases are carried forward.
+  static func registerMergedVideo(
+    _ file: URL, source: URL, title: String? = nil, slot: Int = 0,
+    position: String? = nil, sourceAlias: URL? = nil, folder: String? = nil
+  ) throws -> Bool {
+    guard slot >= 0 else { throw URLError(.unsupportedURL) }
+    return try SharedLinks.withQueueLock {
+      guard let original = SharedLinks.canonicalSource(source) else { throw URLError(.unsupportedURL) }
+      let key = SharedLinks.downloadKey(original)
+      let aliasKey = sourceAlias.flatMap(SharedLinks.canonicalSource).map(SharedLinks.downloadKey)
+      let entries = try SharedLinks.entries()
+      if entries.contains(where: { entry in
+        guard entry.state == .downloading || entry.state == .saved,
+              let existing = URL(string: entry.url)
+        else { return false }
+        return SharedLinks.downloadKey(existing) == key && (entry.slot ?? 0) == slot
+      }) { return true }
+      let previous = entries.first {
+        guard $0.state == .pending, let url = URL(string: $0.url) else { return false }
+        let pendingKey = SharedLinks.downloadKey(url)
+        return pendingKey == key || pendingKey == aliasKey
+      }
+      let fallbackFolder = entries.first(where: { URL(string: $0.url).map(SharedLinks.downloadKey) == key && !($0.folder ?? "").isEmpty })?.folder
+      let chosenFolder = folder ?? previous.map { $0.folder ?? "" } ?? fallbackFolder ?? ""
+      guard chosenFolder.isEmpty || (try SharedLinks.folders()).contains(chosenFolder) else { throw URLError(.badURL) }
+
+      var entry = try SharedLinks.enqueue(
+        original, state: .saved, title: title, slot: slot, position: position
+      )
+      entry.folder = chosenFolder
+      entry.aliases = previous.map { ($0.aliases ?? []) + [SharedLinks.downloadKey(URL(string: $0.url)!)] } ??
+        entries.first(where: { URL(string: $0.url).map(SharedLinks.downloadKey) == key })?.aliases
+      if let aliasKey { entry.aliases = Array(Set((entry.aliases ?? []) + [aliasKey])) }
+      let destination = try SharedLinks.file(entry.id, suffix: "mp4")
+      try FileManager.default.moveItem(at: file, to: destination)
+      entry.sizeBytes = Int64((try destination.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+      try SharedLinks.save(entry)
+      return true
+    }
+  }
+
   static func reconnect(identifier: String, completion: @escaping () -> Void) -> Bool {
     guard let prefix = [sessionPrefix, appSessionPrefix].first(where: { identifier.hasPrefix($0) })
     else { return false }

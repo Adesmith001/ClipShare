@@ -74,6 +74,46 @@ void main() {
       expect(await File(path).exists(), isFalse);
     }
   });
+
+  test('tracks filed into the library invoke mergeAndSaveToLibrary', () async {
+    final video = await File('test/fixtures/media_merge/video.mp4')
+        .readAsBytes();
+    final requests = <Uri>[];
+    Map<dynamic, dynamic>? received;
+    const channel = MethodChannel('clipshare/media_merge');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'mergeAndSaveToLibrary');
+      received = Map<dynamic, dynamic>.from(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final success = await HttpOverrides.runZoned(
+      () => downloadAndMergeTracks(
+        Uri.parse(
+          'https://r1.googlevideo.com/videoplayback?mime=video%2Fmp4&c=VISIONOS',
+        ),
+        Uri.parse(
+          'https://r1.googlevideo.com/videoplayback?mime=audio%2Fmp4&c=VISIONOS',
+        ),
+        librarySource: Uri.parse(
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        ),
+        librarySharedSource: Uri.parse('https://youtu.be/dQw4w9WgXcQ'),
+        libraryTitle: 'A film',
+        librarySlot: 0,
+      ),
+      createHttpClient: (_) => _Client(requests, {'/videoplayback': video}),
+    );
+    expect(success, isTrue);
+    expect(received?['source'], 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(received?['sharedSource'], 'https://youtu.be/dQw4w9WgXcQ');
+    expect(received?['title'], 'A film');
+    expect(received?['slot'], '0');
+    expect(received?.containsKey('folder'), isFalse);
+    expect(received?.containsKey('position'), isFalse);
+  });
 }
 
 class _Client extends Fake implements HttpClient {

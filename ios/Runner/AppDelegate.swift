@@ -23,9 +23,15 @@ import UniformTypeIdentifiers
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     mediaMerge.setMethodCallHandler { call, result in
-      guard call.method == "mergeAndSave" else { result(FlutterMethodNotImplemented); return }
+      let toLibrary = call.method == "mergeAndSaveToLibrary"
+      guard call.method == "mergeAndSave" || toLibrary else { result(FlutterMethodNotImplemented); return }
       guard let arguments = call.arguments as? [String: String],
             let video = arguments["video"], let audio = arguments["audio"] else {
+        result(FlutterError(code: "invalid_argument", message: nil, details: nil))
+        return
+      }
+      let source = arguments["source"].flatMap { URL(string: $0) }
+      guard !toLibrary || source != nil else {
         result(FlutterError(code: "invalid_argument", message: nil, details: nil))
         return
       }
@@ -34,9 +40,23 @@ import UniformTypeIdentifiers
           .appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
         do {
           try await Self.mergeMedia(video: URL(fileURLWithPath: video), audio: URL(fileURLWithPath: audio), output: output)
-          self.saveToPhotos(output) { value in
+          if toLibrary, let source {
+            // Filed in the in-app library (e.g. the YouTube folder)
+            // instead of the system photo library.
+            let saved = try BackgroundDownloads.registerMergedVideo(
+              output, source: source, title: arguments["title"],
+              slot: arguments["slot"].flatMap { Int($0) } ?? 0,
+              position: arguments["position"],
+              sourceAlias: arguments["sharedSource"].flatMap { URL(string: $0) },
+              folder: arguments["folder"]
+            )
             try? FileManager.default.removeItem(at: output)
-            result(value)
+            result(saved)
+          } else {
+            self.saveToPhotos(output) { value in
+              try? FileManager.default.removeItem(at: output)
+              result(value)
+            }
           }
         } catch {
           try? FileManager.default.removeItem(at: output)

@@ -304,4 +304,45 @@ class AndroidDownloadsTest : AndroidTestCase() {
         }
     }
 
+    fun testMergedVideoIsFiledAsSavedAndDeduplicated() {
+        val downloads = AndroidDownloads(context)
+        val stamp = System.nanoTime().toString()
+        val videoId = "m" + stamp.takeLast(10)
+        val source = Uri.parse("https://www.youtube.com/watch?v=" + videoId)
+        val shared = Uri.parse("https://youtu.be/" + videoId)
+        val temps = mutableListOf<File>()
+        var id: Long? = null
+        try {
+            fun fixtureCopy(): File {
+                val copy = File(context.cacheDir, "merged-" + stamp + "-" + System.nanoTime() + ".mp4")
+                testContext.assets.open("video.mp4").use { input ->
+                    copy.outputStream().use { output -> input.copyTo(output) }
+                }
+                temps += copy
+                return copy
+            }
+            val first = fixtureCopy()
+            assertTrue(downloads.registerLocalVideo(first, source, "A film", 0, null, sharedSource = shared))
+            assertFalse(first.exists())
+            val saved = downloads.entries().single { it["url"] == source.toString() }
+            id = (saved.getValue("id") as String).toLong()
+            assertTrue(id!! < 0)
+            assertEquals("saved", saved["state"])
+            assertEquals("A film", saved["title"])
+            assertEquals(0, saved["slot"])
+            assertTrue((saved["sizeBytes"] as Long) > 0)
+            assertNotNull(downloads.videoUri(id!!))
+            val duplicate = fixtureCopy()
+            assertTrue(downloads.registerLocalVideo(duplicate, source, null, 0, null, sharedSource = shared))
+            assertFalse(duplicate.exists())
+            assertEquals(1, downloads.entries().count { it["url"] == source.toString() })
+            val rejected = fixtureCopy()
+            assertFalse(downloads.registerLocalVideo(rejected, source, null, 1, null, folder = "Missing " + stamp))
+            assertTrue(rejected.exists())
+        } finally {
+            id?.let(downloads::delete)
+            temps.forEach { it.delete() }
+        }
+    }
+
 }
