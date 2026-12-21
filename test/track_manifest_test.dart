@@ -97,9 +97,7 @@ void main() {
         Uri.parse(
           'https://r1.googlevideo.com/videoplayback?mime=audio%2Fmp4&c=VISIONOS',
         ),
-        librarySource: Uri.parse(
-          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-        ),
+        librarySource: Uri.parse('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
         librarySharedSource: Uri.parse('https://youtu.be/dQw4w9WgXcQ'),
         libraryTitle: 'A film',
         librarySlot: 0,
