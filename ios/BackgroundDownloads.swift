@@ -145,7 +145,8 @@ final class BackgroundDownloads: NSObject, URLSessionDownloadDelegate, @unchecke
       }
       let fallbackFolder = entries.first(where: { URL(string: $0.url).map(SharedLinks.downloadKey) == key && !($0.folder ?? "").isEmpty })?.folder
       let chosenFolder = folder ?? previous.map { $0.folder ?? "" } ?? fallbackFolder ?? ""
-      guard chosenFolder.isEmpty || (try SharedLinks.folders()).contains(chosenFolder) else { throw URLError(.badURL) }
+      let validFolders = try SharedLinks.folders()
+      guard chosenFolder.isEmpty || validFolders.contains(chosenFolder) else { throw URLError(.badURL) }
 
       var entry = try SharedLinks.enqueue(
         original, state: .saved, title: title, slot: slot, position: position
