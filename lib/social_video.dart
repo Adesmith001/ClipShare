@@ -494,6 +494,10 @@ const _androidSdklessUserAgent =
 const _iosProducerUserAgent =
     'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU '
     'iOS 18_3_2 like Mac OS X;)';
+const _mwebUserAgent =
+    'Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) '
+    'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 '
+    'Mobile/15E148 Safari/604.1,gzip(gfe)';
 
 /// User-Agent matching the Innertube client profile named by a signed
 /// googlevideo URL's `c` parameter. YouTube answers many signed stream URLs
@@ -511,6 +515,8 @@ String? youTubeUserAgent(Uri url) {
     'TVHTML5' => _tvSamsungUserAgent,
     'ANDROID' => _androidSdklessUserAgent,
     'IOS_PRODUCER' => _iosProducerUserAgent,
+    'TVHTML5_SIMPLY' => _tvSamsungUserAgent,
+    'MWEB' => _mwebUserAgent,
     _ => null,
   };
 }
@@ -582,6 +588,20 @@ const youTubeProfiles = <YouTubeProfile>[
       'osVersion': '18.3.2.22D82',
       'hl': 'en',
     },
+  ),
+  (
+    clientName: 'TVHTML5_SIMPLY',
+    clientVersion: '1.0',
+    headerClientName: 75,
+    userAgent: _tvSamsungUserAgent,
+    client: {'hl': 'en'},
+  ),
+  (
+    clientName: 'MWEB',
+    clientVersion: '2.20260708.05.00',
+    headerClientName: 2,
+    userAgent: _mwebUserAgent,
+    client: {'hl': 'en'},
   ),
 ];
 
@@ -789,18 +809,32 @@ Future<YouTubeTracks> resolveYouTubeWithProfiles(
   ResolutionFailure? lastFailure;
   var sawPlayable = false;
   var sawCandidates = false;
+  final outcomes = <ProfileOutcome>[];
   for (final profile in profiles) {
     if (deadline != null && DateTime.now().isAfter(deadline)) break;
     final Object? response;
     try {
       response = await fetchPlayer(profile);
     } on ResolutionFailure catch (error) {
+      outcomes.add((
+        agent: profile.clientName,
+        code: error.code,
+        status: error.status,
+      ));
       lastFailure = error;
       continue;
     } on Exception {
+      outcomes.add((agent: profile.clientName, code: 'network', status: null));
       continue;
     }
-    if (youTubePlayabilityError(response) != null) continue;
+    final playabilityError = youTubePlayabilityError(response);
+    if (playabilityError != null) {
+      final code = playabilityError.contains('Sign in')
+          ? 'sign_in_required'
+          : 'unavailable';
+      outcomes.add((agent: profile.clientName, code: code, status: null));
+      continue;
+    }
     sawPlayable = true;
     var pick = await pickYouTubeTracks(response, profile, probe);
     if (pick.tracks == null &&
@@ -823,12 +857,36 @@ Future<YouTubeTracks> resolveYouTubeWithProfiles(
     }
     if (pick.tracks case final tracks?) return tracks;
     if (pick.hadCandidates) sawCandidates = true;
+    outcomes.add((
+      agent: profile.clientName,
+      code: pick.hadCandidates ? 'provider_http' : 'no_combined_stream',
+      status: pick.hadCandidates ? 403 : null,
+    ));
   }
   if (sawCandidates) {
-    throw const ResolutionFailure('resolution', 'provider_http', status: 403);
+    throw ResolutionFailure(
+      'resolution',
+      'provider_http',
+      status: 403,
+      profileOutcomes: outcomes,
+    );
   }
   if (sawPlayable) {
-    throw const ResolutionFailure('stream_selection', 'no_combined_stream');
+    throw ResolutionFailure(
+      'stream_selection',
+      'no_combined_stream',
+      profileOutcomes: outcomes,
+    );
+  }
+  if (lastFailure != null &&
+      outcomes.isNotEmpty &&
+      lastFailure.profileOutcomes.isEmpty) {
+    throw ResolutionFailure(
+      lastFailure.stage,
+      lastFailure.code,
+      status: lastFailure.status,
+      profileOutcomes: outcomes,
+    );
   }
   throw lastFailure ?? const ResolutionFailure('resolution', 'unavailable');
 }

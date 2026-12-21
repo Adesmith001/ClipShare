@@ -69,6 +69,7 @@ void main() {
       DateTime at, {
       String provider = 'x',
       int? status,
+      String? agent,
     }) => journal.record(
       DiagnosticEvent(
         provider: provider,
@@ -76,9 +77,17 @@ void main() {
         code: code,
         at: at,
         status: status,
+        agent: agent,
       ),
     );
     await record('provider_http', now, status: 429);
+    await record(
+      'provider_http',
+      now,
+      provider: 'youtube',
+      status: 403,
+      agent: 'TVHTML5_SIMPLY',
+    );
     await record('provider_empty', now.subtract(const Duration(days: 31)));
     await record('quarantined', now);
     await record('recovered', now.subtract(const Duration(days: 30)));
@@ -89,12 +98,18 @@ void main() {
     );
     final restarted = DiagnosticJournal(root, now: () => now);
     final events = await restarted.read();
-    expect(events, hasLength(4));
-    expect(await root.list().length, 4);
+    expect(events, hasLength(5));
+    expect(await root.list().length, 5);
     final report = diagnosticReport({
       'diagnostics': events.map((e) => e.toJson()).toList(),
     }, []);
     expect(report, contains('x / resolution / provider_http (HTTP 429)'));
+    expect(
+      report,
+      contains(
+        'youtube / resolution / provider_http via TVHTML5_SIMPLY (HTTP 403)',
+      ),
+    );
     expect(report, contains('Quarantined records (30 days): 1'));
     expect(report, contains('Recovered records (30 days): 1'));
     expect(report, isNot(contains('provider_empty')));
@@ -104,7 +119,7 @@ void main() {
         root,
         now: () => now.add(const Duration(days: 1)),
       ).read(),
-      hasLength(3),
+      hasLength(4),
     );
   });
 }

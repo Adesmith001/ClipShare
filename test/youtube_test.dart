@@ -44,6 +44,11 @@ void main() {
     );
     expect(youTubeUserAgent(trackUrl('WEB', 'video/mp4')), isNull);
     expect(
+      youTubeUserAgent(trackUrl('TVHTML5_SIMPLY', 'video/mp4')),
+      contains('Tizen'),
+    );
+    expect(youTubeUserAgent(trackUrl('MWEB', 'video/mp4')), contains('iPad'));
+    expect(
       youTubeUserAgent(
         trackUrl('VISIONOS', 'video/mp4', 'r1.googlevideo.com.evil.test'),
       ),
@@ -252,6 +257,22 @@ void main() {
     expect(tracks.audio, isNotNull);
     expect(isYouTubeTrack(tracks.video, 'video/mp4'), isTrue);
     expect(isYouTubeTrack(tracks.audio!, 'audio/mp4'), isTrue);
+  });
+
+  test('profile outcomes explain a refused resolution', () async {
+    ResolutionFailure? captured;
+    try {
+      await resolveYouTubeWithProfiles(
+        [youTubeProfiles.first],
+        (profile) async => playableResponse(profile.clientName),
+        (url, mime, userAgent) async => false,
+      );
+    } on ResolutionFailure catch (error) {
+      captured = error;
+    }
+    expect(captured?.profileOutcomes, [
+      (agent: 'VISIONOS', code: 'provider_http', status: 403),
+    ]);
   });
 
   test('refusal is reported only after every client fails', () async {
