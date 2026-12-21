@@ -253,7 +253,7 @@ Future<ResolvedMedia> resolveSocialVideo(Uri url) async {
       );
     }
     if (_threadsShare(url) != null || _threadsCode(url) != null) {
-      return _resolveThreadsPost(client, url);
+      return await _resolveThreadsPost(client, url);
     }
     final postId = _xPostId(url);
     if (postId != null) {
@@ -882,7 +882,7 @@ Future<Object?> _fetchYouTubePlayer(
         'clientName': profile.clientName,
         'clientVersion': profile.clientVersion,
         'userAgent': profile.userAgent,
-        if (visitorData != null) 'visitorData': visitorData,
+        'visitorData': ?visitorData,
         ...profile.client,
       },
       'user': {'lockedSafetyMode': false},
@@ -1147,7 +1147,7 @@ Map<String, String> _threadsMetaTags(String html) {
 bool _isThreadsMediaUrl(Uri? url) =>
     url != null &&
     isHttpsLink(url) &&
-    _instagramCdn(url!) &&
+    _instagramCdn(url) &&
     (isDirectVideo(url) ||
         isDirectImage(url) ||
         url.path.toLowerCase().contains('/video/'));
