@@ -223,7 +223,6 @@ void main() {
       'https://www.threads.net/t/AbC123',
       'https://www.threads.com/t/AbC123?xmt=token',
       'https://www.threads.com/share/AbC123',
-      'http://threads.com/@name/post/AbC123',
       'threads.com/@name/post/AbC123',
       'www.threads.net/@name/post/AbC123',
       'www.threads.com/@name/post/AbC123/embed',
@@ -234,6 +233,7 @@ void main() {
       expect(isSocialVideo(url), isTrue, reason: text);
     }
     expect(extractMediaLink('https://www.threads.com/@name'), isNull);
+    expect(extractMediaLink('http://threads.com/@name/post/AbC123'), isNull);
     expect(
       extractMediaLink('https://threads.com.evil.example/@a/post/AbC123'),
       isNull,

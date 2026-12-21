@@ -31,20 +31,18 @@ Uri? extractMediaLink(String text) {
     );
     if (supported(url)) return url;
   }
-  // Paste buffers often carry a social link without its scheme (copied from
-  // an address bar) or over http. Re-parse those tokens with https;
-  // supported() still gates the exact host and path shapes.
+  // Paste buffers often carry a social link without its scheme (copied
+  // from an address bar). Re-parse those tokens with https; supported()
+  // still gates the exact host and path shapes. Links that already carry
+  // a scheme keep the existing policy (http:// stays rejected).
   for (final match in RegExp(r'''[^\s<>"']+''').allMatches(text)) {
     final token = match
         .group(0)!
         .replaceFirst(RegExp(r'^[.,;:!?(\[{\x22\x27]+'), '')
         .replaceFirst(RegExp(r'[.,!?)\]}\x22\x27]+$'), '');
     if (!token.contains('.')) continue;
-    final candidate =
-        RegExp(r'^https?://', caseSensitive: false).hasMatch(token)
-        ? token
-        : 'https://$token';
-    final url = Uri.tryParse(candidate)?.replace(scheme: 'https');
+    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(token)) continue;
+    final url = Uri.tryParse('https://$token');
     if (supported(url)) return url;
   }
   return null;
