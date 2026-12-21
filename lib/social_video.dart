@@ -776,12 +776,15 @@ Future<({YouTubeTracks? tracks, bool hadCandidates})> pickYouTubeTracks(
 
 /// Try each client profile in order until one returns streams that pass the
 /// download probe. A refused (403) probe moves on to the next profile with
-/// freshly signed URLs instead of failing the whole paste.
+/// freshly signed URLs instead of failing the whole paste. TVHTML5 is
+/// retried after a short warm-up wait first: its URLs refuse requests for
+/// the first seconds after issuance and then start answering.
 Future<YouTubeTracks> resolveYouTubeWithProfiles(
   List<YouTubeProfile> profiles,
   Future<Object?> Function(YouTubeProfile profile) fetchPlayer,
   Future<bool> Function(Uri url, String mime, String userAgent) probe, {
   DateTime? deadline,
+  Future<void> Function(Duration delay)? wait,
 }) async {
   ResolutionFailure? lastFailure;
   var sawPlayable = false;
@@ -799,7 +802,25 @@ Future<YouTubeTracks> resolveYouTubeWithProfiles(
     }
     if (youTubePlayabilityError(response) != null) continue;
     sawPlayable = true;
-    final pick = await pickYouTubeTracks(response, profile, probe);
+    var pick = await pickYouTubeTracks(response, profile, probe);
+    if (pick.tracks == null &&
+        pick.hadCandidates &&
+        profile.clientName == 'TVHTML5') {
+      // TVHTML5 (tv_samsung) signed URLs refuse requests for the first
+      // seconds after issuance, then start answering (206). Re-probe the
+      // same freshly issued URLs after a short wait instead of throwing
+      // them away and failing the whole paste.
+      for (final delay in const [Duration(seconds: 4), Duration(seconds: 8)]) {
+        if (deadline != null && DateTime.now().isAfter(deadline)) break;
+        if (wait != null) {
+          await wait(delay);
+        } else {
+          await Future<void>.delayed(delay);
+        }
+        pick = await pickYouTubeTracks(response, profile, probe);
+        if (pick.tracks != null) break;
+      }
+    }
     if (pick.tracks case final tracks?) return tracks;
     if (pick.hadCandidates) sawCandidates = true;
   }
@@ -842,7 +863,7 @@ Future<ResolvedMedia> _resolveYouTube(String id) async {
       fetchPlayer,
       (url, mime, userAgent) =>
           _probeYouTubeStream(client, url, mime, userAgent),
-      deadline: DateTime.now().add(const Duration(seconds: 55)),
+      deadline: DateTime.now().add(const Duration(seconds: 75)),
     );
     return (
       source: Uri.https('www.youtube.com', '/watch', {'v': id}),
