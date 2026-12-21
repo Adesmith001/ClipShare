@@ -17,6 +17,10 @@ Future<void> main() async {
       final request = await client.getUrl(url);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1023');
+      final userAgent = youTubeUserAgent(url);
+      if (userAgent != null) {
+        request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      }
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );

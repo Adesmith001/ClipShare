@@ -66,6 +66,18 @@ final class RunnerTests: XCTestCase {
     XCTAssertNil(SharedLinks.canonicalSource(URL(string: "https://www.youtube.com/playlist?list=example")!))
   }
 
+  func testYouTubeUserAgentsFollowSignedClient() {
+    func track(_ client: String, _ host: String = "r1.googlevideo.com") -> URL {
+      URL(string: "https://\(host)/videoplayback?mime=video%2Fmp4&c=\(client)")!
+    }
+    XCTAssertTrue(SharedLinks.youTubeUserAgent(track("VISIONOS"))?.contains("Version/26.0 Safari") == true)
+    XCTAssertTrue(SharedLinks.youTubeUserAgent(track("TVHTML5"))?.contains("Tizen") == true)
+    XCTAssertTrue(SharedLinks.youTubeUserAgent(track("ANDROID"))?.contains("com.google.android.youtube") == true)
+    XCTAssertTrue(SharedLinks.youTubeUserAgent(track("IOS_PRODUCER"))?.contains("youtubeproducer") == true)
+    XCTAssertNil(SharedLinks.youTubeUserAgent(track("WEB")))
+    XCTAssertNil(SharedLinks.youTubeUserAgent(track("VISIONOS", "r1.googlevideo.com.evil.test")))
+  }
+
   func testTikTokShortSharesAndExtensionlessVideoDownloads() throws {
     let source = URL(string: "https://www.tiktok.com/@creator/video/6742501081818877190?tracking=first")!
     let alias = URL(string: "https://vm.tiktok.com/ZExample/")!

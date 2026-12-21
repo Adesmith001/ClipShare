@@ -26,6 +26,27 @@ internal class AndroidDownloads(
         private val changeLock = Any()
         private val validated = ConcurrentHashMap<Long, Pair<String, Boolean>>()
 
+        // Signed YouTube stream URLs are refused (HTTP 403) unless the
+        // download carries the User-Agent of the client profile named by
+        // the URL's "c" parameter. Keep in sync with youTubeUserAgent in
+        // lib/social_video.dart and SharedLinks on iOS.
+        internal fun youTubeUserAgent(url: Uri): String? {
+            if (url.scheme != "https" || url.host?.endsWith(".googlevideo.com") != true ||
+                url.path != "/videoplayback") {
+                return null
+            }
+            return when (url.getQueryParameter("c")) {
+                "VISIONOS" -> "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 " +
+                    "(KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+                "TVHTML5" -> "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 " +
+                    "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+                "ANDROID" -> "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+                "IOS_PRODUCER" -> "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU " +
+                    "iOS 18_3_2 like Mac OS X;)"
+                else -> null
+            }
+        }
+
         internal fun validateFile(id: Long, file: File?, decode: () -> Boolean): Boolean {
             if (file?.isFile != true) { validated.remove(id); return false }
             val fingerprint = "${file.path}:${file.length()}:${file.lastModified()}"
@@ -257,6 +278,7 @@ internal class AndroidDownloads(
             request.addRequestHeader("Referer", "https://www.tiktok.com/")
                 .addRequestHeader("User-Agent", "ClipShare/0.2")
         }
+        youTubeUserAgent(url)?.let { request.addRequestHeader("User-Agent", it) }
         val id = enqueueTransfer?.invoke(request) ?: manager.enqueue(request)
         val edit = history.edit().putString(id.toString(), source)
         if (image != null) edit.putString("image:$id", image)

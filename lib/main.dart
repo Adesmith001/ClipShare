@@ -462,17 +462,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             saved = await save(item);
           } on TrackHttpFailure catch (error) {
             if (error.status != 403) rethrow;
-            final expires = int.tryParse(
-              item.url.queryParameters['expire'] ?? '',
-            );
-            final audioExpires = int.tryParse(
-              item.audio!.queryParameters['expire'] ?? '',
-            );
-            final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-            if ((expires == null || expires > now) &&
-                (audioExpires == null || audioExpires > now)) {
-              rethrow;
-            }
+            // A refusal (403) means these signed URLs are no longer usable
+            // for this client/IP, expired or not. Resolve once more and
+            // retry the merge with the freshly signed tracks.
             final refreshed = await widget.resolveMedia(url);
             final replacement = refreshed.items.single;
             if (replacement.audio == null) rethrow;

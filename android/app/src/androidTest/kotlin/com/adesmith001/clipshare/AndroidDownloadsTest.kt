@@ -18,6 +18,17 @@ class AndroidDownloadsTest : AndroidTestCase() {
 
     }
 
+    fun testYouTubeUserAgentsFollowSignedClient() {
+        fun track(client: String, host: String = "r1.googlevideo.com") =
+            Uri.parse("https://$host/videoplayback?mime=video%2Fmp4&c=$client")
+        assertTrue(AndroidDownloads.youTubeUserAgent(track("VISIONOS"))!!.contains("Version/26.0 Safari"))
+        assertTrue(AndroidDownloads.youTubeUserAgent(track("TVHTML5"))!!.contains("Tizen"))
+        assertTrue(AndroidDownloads.youTubeUserAgent(track("ANDROID"))!!.contains("com.google.android.youtube"))
+        assertTrue(AndroidDownloads.youTubeUserAgent(track("IOS_PRODUCER"))!!.contains("youtubeproducer"))
+        assertNull(AndroidDownloads.youTubeUserAgent(track("WEB")))
+        assertNull(AndroidDownloads.youTubeUserAgent(track("VISIONOS", "r1.googlevideo.com.evil.test")))
+    }
+
     fun testDiagnosticFailureAndRecoveryAreRecordedOnce() {
         val id = Long.MAX_VALUE - 9010
         var state = "downloading"

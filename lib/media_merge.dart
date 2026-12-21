@@ -5,6 +5,8 @@ import 'dart:typed_data' show BytesBuilder;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'social_video.dart';
+
 Uri? directTrackLink(String text) {
   final uri = Uri.tryParse(text.trim());
   return uri != null &&
@@ -32,6 +34,12 @@ Future<void> _downloadTrack(
         .getUrl(url)
         .timeout(const Duration(seconds: 30));
     request.followRedirects = false;
+    // Signed YouTube URLs refuse requests whose User-Agent does not match
+    // the client profile that resolved them (HTTP 403).
+    final userAgent = youTubeUserAgent(url);
+    if (userAgent != null) {
+      request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    }
     final response = await request.close().timeout(const Duration(seconds: 30));
     if (response.isRedirect) {
       final location = response.headers.value(HttpHeaders.locationHeader);
