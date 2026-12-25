@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import 'social_video.dart';
+import 'clipboard_grab.dart';
 import 'diagnostics.dart';
 import 'library.dart';
 import 'library_help.dart';
@@ -338,6 +339,33 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       if (!mounted || version != _refreshVersion) return;
       setState(() => _inboxUnavailable = true);
     }
+  }
+
+  Future<void> _grabLink() async {
+    if (_adding || _busy) return;
+    final copied = await readCopiedLink();
+    if (!mounted) return;
+    final link = copied.link;
+    if (link == null) {
+      _showMessage(
+        copied.text.isEmpty
+            ? 'No link to grab. Copy a link, then tap again.'
+            : 'The copied text has no supported link.',
+      );
+      return;
+    }
+    final value = link.toString();
+    if (_link.text.trim() == value) {
+      // The same link is already in the field, so the grab finishes the job.
+      await _addLink();
+      return;
+    }
+    _link.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    // The link field listener advances the tutorial when it is open.
+    _showMessage('Grabbed a link from ${link.host}. Tap + to add it.');
   }
 
   Future<void> _addLink() async {
@@ -1406,6 +1434,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           const SizedBox(width: 10),
           SizedBox.square(
             dimension: 56,
+            child: IconButton(
+              key: const Key('grabLink'),
+              tooltip: 'Grab copied link',
+              onPressed: _adding || _busy ? null : _grabLink,
+              icon: const Icon(Icons.content_paste_go_rounded),
+              style: IconButton.styleFrom(
+                side: BorderSide(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox.square(
+            dimension: 56,
             child: IconButton.filled(
               tooltip: 'Add link',
               onPressed: _adding || _busy ? null : _addLink,
@@ -1718,9 +1764,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                     _ => 'Open the highlighted folder below',
                                   },
                                   switch (_tutorialStep) {
-                                    0 => 'The Media link field below is where you paste a copied link. Press and hold the field, then choose Paste.',
+                                    0 => 'The Media link field below is where a copied link goes. Tap Grab copied link beside it, or press and hold the field and choose Paste.',
                                     1 => 'Open Instagram, TikTok, YouTube, or X. Open a public post, tap Share, then Copy link. Return here and paste it below. You can also choose ClipShare from the Share menu in those apps.',
-                                    2 => 'Paste a supported link into Media link below. This guide will wait for you.',
+                                    2 => 'Tap Grab copied link, or paste a supported link into Media link below. This guide will wait for you.',
                                     3 => 'Your link is ready. Tap + beside Media link to add your download.',
                                     _ =>
                                       _tutorialEntry == null

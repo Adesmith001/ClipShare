@@ -3,6 +3,12 @@ import 'package:material_ui/material_ui.dart';
 typedef ReleaseNotes = ({String version, Map<String, String> features});
 
 const releases = <String, ReleaseNotes>{
+  '21': (
+    version: '0.2.12',
+    features: {
+      'Grab a copied link': 'Copy a link in Instagram, TikTok, YouTube, X, Threads, Pinterest, or any app, then tap Grab copied link beside Media link. ClipShare reads the clipboard only when you tap that button, because Android and iPhone both require the tap: Android shows a system notice each time the clipboard is read, and iPhone may ask you to allow pasting.',
+    },
+  ),
   '20': (
     version: '0.2.11',
     features: {
