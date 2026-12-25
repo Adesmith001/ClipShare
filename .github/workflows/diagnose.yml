@@ -1,0 +1,50 @@
+name: Diagnose branch checks
+on:
+  push:
+    branches: [arena/e1d579bb-clipshare]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Collect
+        if: always()
+        run: |
+          {
+            echo "#### pub get"
+            echo '```'
+            flutter pub get --enforce-lockfile 2>&1 | tail -n 20 || true
+            echo '```'
+            echo "#### format check"
+            echo '```'
+            dart format --output=none --set-exit-if-changed lib test 2>&1 | tail -n 40 || true
+            echo '```'
+            echo "#### format diff"
+            echo '```diff'
+            for f in lib/clipboard_grab.dart lib/main.dart lib/release_notes.dart test/clipboard_grab_test.dart; do
+              dart format --output=show "$f" 2>/dev/null | diff -u "$f" - | head -n 80 || true
+            done
+            echo '```'
+            echo "#### analyze"
+            echo '```'
+            flutter analyze --no-pub 2>&1 | tail -n 60 || true
+            echo '```'
+            echo "#### test"
+            echo '```'
+            flutter test --no-pub 2>&1 | tail -n 120 || true
+            echo '```'
+          } > report.md
+          wc -c report.md
+      - name: Comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment 9 --body-file report.md
