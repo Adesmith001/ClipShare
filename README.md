@@ -2,7 +2,7 @@
 
 # ClipShare
 
-ClipShare is a personal downloader for media shared from social apps. Version `0.2.8+17` includes automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
+ClipShare is a personal downloader for media shared from social apps. Version `0.2.12+21` includes the copied-link grabber, automatic platform folders, search, saved appearance and library settings, selection and batch actions, queue recovery, and beta diagnostics.
 
 ## Run the app
 
@@ -26,6 +26,18 @@ For a failure check, share an MP4 URL that returns an error page. ClipShare shou
 Paste a supported URL into **Media link** and tap the **+** button beside it. The library shows thumbnails, post titles when available, and download status. Direct HTTPS JPEG and PNG links, Pinterest photo Pins, public Instagram photo posts and carousels, and photos and videos from public X posts use the same queue. Each available item in a multi-item post gets its own entry. Use **Photos** and **Videos** to filter the library. Tap a saved thumbnail to play the video or view the image. Use **Retry download** for failed or cancelled entries. Android can cancel active transfers. On iOS, Cancel appears for transfers started in the current ClipShare session. Transfers started in the Share Extension continue under iOS background scheduling.
 
 Use **Save to Gallery** on Android 10 or later. On iOS, open the item's export menu and choose **Save to Photos** or **Save to Files**. ClipShare keeps its local copy if you dismiss the export picker or decline Photos access.
+
+## Grab a copied link
+
+Tap **Grab copied link** beside **Media link** to fill the field from the
+clipboard instead of pressing and holding the field. ClipShare reads the
+clipboard only on that tap and picks the first link it can download, including
+links copied without `https://`. Tap the button again while the same link is in
+the field to add it straight away. Both platforms require the tap: Android 12 and
+later shows a system notice each time the clipboard is read, and iOS 16 and later
+may ask you to allow pasting. There is no background grabbing on either platform.
+See [the link grabber notes](docs/link-grabber.md) for platform limits, the
+`UIPasteControl` upgrade, and the test steps.
 
 ## Folders, search, and batch actions
 

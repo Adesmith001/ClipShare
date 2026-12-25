@@ -1,7 +1,7 @@
 name: clipshare
 description: "A personal downloader for media shared from social apps."
 publish_to: 'none'
-version: 0.2.11+20
+version: 0.2.12+21
 
 environment:
   sdk: ^3.14.0
